@@ -98,6 +98,7 @@ export default function IntroLoader() {
 
     let seen = false;
     try { seen = sessionStorage.getItem(SEEN_KEY) === "1"; } catch {}
+    if (/^\/(privacy|terms)(\/|$)/.test(window.location.pathname)) seen = true; // 정책 페이지는 건너뜀
     if (seen) { setPhase("gone"); return; }
 
     const html = document.documentElement;

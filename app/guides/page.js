@@ -1,6 +1,8 @@
 "use client";
 import { useState, useEffect, useRef } from "react";
 import Link from "next/link";
+import MyPage from "../components/MyPage";
+import { useSession, authHeader } from "@/lib/useSession";
 
 const C = {
   mint: "#1ec8a0", mintBd: "#1ec8a044",
@@ -51,13 +53,17 @@ function GuideCard({ guide, onEdit, onDelete }) {
             <span style={{ fontSize: "9px", padding: "2px 7px", border: "1px solid " + regionColor + "55", color: regionColor }}>{guide.region}</span>
             <span style={{ fontSize: "12px", color: C.text, fontWeight: "600" }}>{guide.title}</span>
             {guide.image_url && <span style={{ fontSize: "8px", color: C.mint, border: "1px solid " + C.mintBd, padding: "1px 5px" }}>📷 이미지</span>}
+            {guide.is_mine && <span style={{ fontSize: "8px", color: "#E8D800", border: "1px solid rgba(232,216,0,0.4)", padding: "1px 5px" }}>내 공략</span>}
           </div>
           <div style={{ fontSize: "9px", color: C.sub }}>by {guide.author || "익명"} · {new Date(guide.created_at).toLocaleDateString("ko-KR")}</div>
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: "4px", flexShrink: 0 }}>
           <span onClick={() => setOpen(!open)} style={{ fontSize: "10px", color: C.sub, cursor: "pointer", padding: "0 4px" }}>{open ? "▲" : "▼"}</span>
-          <button onClick={() => onEdit && onEdit(guide)} style={{ fontSize: "9px", padding: "3px 8px", border: "1px solid " + C.mintBd, background: "transparent", color: C.mint, cursor: "pointer", fontFamily: "monospace" }}>수정</button>
-          <button onClick={() => { if(window.confirm("정말 삭제할까요?")) onDelete && onDelete(guide.id); }} style={{ fontSize: "9px", padding: "3px 8px", border: "1px solid #ff444444", background: "transparent", color: "#ff6666", cursor: "pointer", fontFamily: "monospace" }}>삭제</button>
+          {/* 다른 사람이 로그인해서 쓴 공략은 수정·삭제 버튼을 숨김 (서버에서도 막음) */}
+          {guide.can_edit !== false && (<>
+            <button onClick={() => onEdit && onEdit(guide)} style={{ fontSize: "9px", padding: "3px 8px", border: "1px solid " + C.mintBd, background: "transparent", color: C.mint, cursor: "pointer", fontFamily: "monospace" }}>수정</button>
+            <button onClick={() => { if(window.confirm("정말 삭제할까요?")) onDelete && onDelete(guide.id); }} style={{ fontSize: "9px", padding: "3px 8px", border: "1px solid #ff444444", background: "transparent", color: "#ff6666", cursor: "pointer", fontFamily: "monospace" }}>삭제</button>
+          </>)}
         </div>
       </div>
       {/* 본문 */}
@@ -108,19 +114,32 @@ export default function GuidesPage() {
   const [form, setForm] = useState({ title: "", region: "공통", author: "", content: "", sourceUrl: "" });
   const [image, setImage] = useState(null);
   const [editId, setEditId] = useState(null); // 수정 중인 공략 id
+  const { user, ready: authReady, enabled: authEnabled } = useSession();
+  const [mineOnly, setMineOnly] = useState(false); // "내 공략"만 보기 (로그인 시)
 
-  const fetchGuides = async (region) => {
+  const fetchGuides = async (region, onlyMine = mineOnly) => {
     setLoading(true);
     try {
-      const params = region && region !== "전체" ? `?region=${encodeURIComponent(region)}` : "";
-      const res = await fetch(`/api/guides${params}`);
+      const qs = new URLSearchParams();
+      if (region && region !== "전체") qs.set("region", region);
+      if (onlyMine) qs.set("mine", "1");
+      const params = qs.toString() ? `?${qs}` : "";
+      // 로그인했으면 토큰을 같이 보내서 "내 공략" 표시와 수정 권한을 받아옴
+      const res = await fetch(`/api/guides${params}`, { headers: await authHeader() });
       const data = await res.json();
       setGuides(data.guides || []);
     } catch (e) { console.error(e); }
     setLoading(false);
   };
 
-  useEffect(() => { fetchGuides(filterRegion); }, [filterRegion]);
+  // 로그아웃하면 "내 공략" 필터 해제
+  useEffect(() => { if (authReady && !user) setMineOnly(false); }, [authReady, user]);
+  // 지역·내 공략 필터·로그인 상태가 바뀌면 목록 다시 불러오기
+  useEffect(() => {
+    if (!authReady) return;
+    fetchGuides(filterRegion, mineOnly);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filterRegion, mineOnly, authReady, user?.id]);
 
   const handleImage = (file) => {
     if (!file || !file.type.startsWith("image/")) return;
@@ -145,7 +164,7 @@ export default function GuidesPage() {
     try {
       const res = await fetch("/api/guides", {
         method: editId ? "PUT" : "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...(await authHeader()) },
         body: JSON.stringify(editId
           ? { id: editId, title: form.title, region: form.region, content: form.content, author: form.author, sourceUrl: form.sourceUrl || null }
           : { ...form, imageData: image?.data || null, imageType: image?.type || null, sourceUrl: form.sourceUrl || null }
@@ -157,7 +176,7 @@ export default function GuidesPage() {
       setForm({ title: "", region: "공통", author: "", content: "", sourceUrl: "" });
       setImage(null);
       setEditId(null);
-      setTimeout(() => { setSuccess(false); setTab("list"); fetchGuides(filterRegion); }, 1500);
+      setTimeout(() => { setSuccess(false); setTab("list"); fetchGuides(filterRegion, mineOnly); }, 1500);
     } catch (e) {
       setError(e.message);
     }
@@ -179,7 +198,10 @@ export default function GuidesPage() {
             <div style={{ fontSize: "22px", fontWeight: "bold", color: C.mint, letterSpacing: "0.06em" }}>공략 DB</div>
             <div style={{ fontSize: "9px", color: C.sub, marginTop: "3px" }}>공장 설계도 이미지와 공략을 등록하면 AI 분석에 활용돼요</div>
           </div>
-          <Link href="/" style={{ position: "absolute", right: 0, top: "50%", transform: "translateY(-50%)", fontSize: "9px", color: C.sub, textDecoration: "none", border: "1px solid " + C.mintBd, padding: "5px 10px" }}>← 분석으로</Link>
+          <div style={{ position: "absolute", right: 0, top: "50%", transform: "translateY(-50%)", display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "6px" }}>
+            <MyPage user={user} ready={authReady} enabled={authEnabled} accent={C.mint} />
+            <Link href="/" style={{ fontSize: "9px", color: C.sub, textDecoration: "none", border: "1px solid " + C.mintBd, padding: "5px 10px" }}>← 분석으로</Link>
+          </div>
         </div>
 
         {/* 탭 */}
@@ -202,6 +224,12 @@ export default function GuidesPage() {
                   {r}
                 </button>
               ))}
+              {user && (
+                <button onClick={() => setMineOnly(v => !v)}
+                  style={{ marginLeft: "auto", padding: "4px 12px", border: "1px solid " + (mineOnly ? "rgba(232,216,0,0.6)" : "rgba(232,216,0,0.25)"), background: mineOnly ? "rgba(232,216,0,0.12)" : "transparent", color: mineOnly ? "#E8D800" : "rgba(232,216,0,0.6)", fontSize: "10px", cursor: "pointer", fontFamily: "monospace", clipPath: CP8 }}>
+                  {mineOnly ? "✓ 내 공략" : "내 공략"}
+                </button>
+              )}
             </div>
             {loading ? (
               <div style={{ textAlign: "center", padding: "40px", color: C.sub, fontSize: "11px" }}>LOADING...</div>
@@ -217,7 +245,11 @@ export default function GuidesPage() {
                   <GuideCard key={g.id} guide={g}
                     onEdit={(g) => { setForm({ title:g.title, region:g.region, author:g.author, content:g.content, sourceUrl:g.source_url||"" }); setEditId(g.id); setTab("submit"); }}
                     onDelete={async (id) => {
-                      await fetch(`/api/guides?id=${id}`, { method: "DELETE" });
+                      const res = await fetch(`/api/guides?id=${id}`, { method: "DELETE", headers: await authHeader() });
+                      if (!res.ok) {
+                        const data = await res.json().catch(() => ({}));
+                        window.alert(data.error || "삭제하지 못했어요.");
+                      }
                       fetchGuides(filterRegion);
                     }}
                   />

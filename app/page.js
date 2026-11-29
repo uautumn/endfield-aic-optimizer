@@ -1,6 +1,9 @@
 "use client";
 import { useState, useRef, useEffect } from "react";
 import Link from "next/link";
+import MyPage from "./components/MyPage";
+import { useSession } from "@/lib/useSession";
+import { supabaseBrowser } from "@/lib/supabaseBrowser";
 
 const CHARACTERS = {
   perlica: {
@@ -172,6 +175,7 @@ const allIds = rd => [...Object.values(rd.cores).flat(),...Object.values(rd.outp
 const CP16 = "polygon(0 0,calc(100% - 16px) 0,100% 16px,100% 100%,16px 100%,0 calc(100% - 16px))";
 const CP8  = "polygon(0 0,calc(100% - 8px) 0,100% 8px,100% 100%,8px 100%,0 calc(100% - 8px))";
 const STORAGE_KEY = "endfield-aic-progress";
+const SYNC_TIMEOUT_MS = 8000; // 계정 저장/불러오기가 이 시간 안에 안 끝나면 "저장 실패"로 표시
 
 // 설비 카테고리별 색상
 const CELL_COLORS = {
@@ -213,12 +217,81 @@ export default function Home() {
   },[]);
 
   // 체크리스트/레벨이 바뀔 때마다 localStorage에 저장 (최초 로드 이후에만)
+  // 로그인해도 계속 저장 → 오프라인/로그아웃 상태의 백업 역할
   useEffect(()=>{
     if (!mounted) return;
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify({ checks, levels }));
     } catch (e) { console.error("진행상황 저장 실패:", e); }
   },[checks, levels, mounted]);
+
+  // ── 로그인 시 계정에 진행 상황 저장 (Supabase user_progress 테이블) ──
+  // 규칙: 계정에 저장된 데이터가 있으면 그걸로 덮어씀 / 계정이 비어 있으면(첫 로그인) 지금 진행 상황을 계정에 올림
+  const { user, ready: authReady, enabled: authEnabled } = useSession();
+  const [syncStatus,setSyncStatus] = useState(null); // loading | saving | saved | error
+  const [lastSyncedAt,setLastSyncedAt] = useState(null); // 마지막으로 계정에 저장된 시각 (마이페이지 표시용)
+  const syncedUid = useRef(null);     // 계정 데이터를 불러온 사용자 id → 이후 자동 저장 허용
+  const progressRef = useRef({ checks, levels });
+  progressRef.current = { checks, levels };
+
+  useEffect(()=>{
+    if (!mounted || !authReady) return;
+    if (!user) { syncedUid.current = null; setSyncStatus(null); return; }
+    if (syncedUid.current === user.id) return;
+    let cancelled = false;
+    (async()=>{
+      setSyncStatus("loading");
+      const { data, error } = await supabaseBrowser
+        .from("user_progress").select("data").eq("user_id", user.id)
+        .abortSignal(AbortSignal.timeout(SYNC_TIMEOUT_MS)).maybeSingle();
+      if (cancelled) return;
+      if (error) { console.error("계정 진행상황 불러오기 실패:", error); setSyncStatus("error"); return; }
+      if (data?.data) {
+        const saved = data.data;
+        setChecks({ ...initChecks(), ...(saved.checks || {}) });
+        setLevels(prev=>({ ...prev, ...(saved.levels || {}) }));
+      } else {
+        const { error: upErr } = await supabaseBrowser.from("user_progress").upsert({
+          user_id: user.id, data: progressRef.current, updated_at: new Date().toISOString(),
+        }).abortSignal(AbortSignal.timeout(SYNC_TIMEOUT_MS));
+        if (cancelled) return;
+        if (upErr) { console.error("계정 진행상황 첫 저장 실패:", upErr); setSyncStatus("error"); return; }
+      }
+      syncedUid.current = user.id;
+      setSyncStatus("saved");
+      setLastSyncedAt(new Date());
+    })();
+    return ()=>{ cancelled = true; };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[mounted, authReady, user?.id]);
+
+  // 마이페이지에 보여줄 지역별 진행 현황 (완료 수 / 전체 수 / 건설 레벨)
+  const progressSummary = Object.entries(REGIONS).map(([name, r])=>{
+    const ids = [...Object.values(r.cores), ...Object.values(r.outposts)].flat().map(u=>u.id);
+    return {
+      region: name,
+      done: ids.filter(id=>checks[id]).length,
+      total: ids.length,
+      level: levels[name],
+      color: name === "무릉" ? "#1ec8a0" : "#FF6B00",
+    };
+  });
+
+  // 로그인 상태에서 체크/레벨이 바뀌면 0.7초 뒤 계정에 저장 (연속 클릭은 한 번에 묶어서 저장)
+  useEffect(()=>{
+    if (!user || syncedUid.current !== user.id) return;
+    setSyncStatus("saving");
+    const t = setTimeout(async()=>{
+      const { error } = await supabaseBrowser.from("user_progress").upsert({
+        user_id: user.id, data: { checks, levels }, updated_at: new Date().toISOString(),
+      }).abortSignal(AbortSignal.timeout(SYNC_TIMEOUT_MS));
+      if (error) console.error("계정 진행상황 저장 실패:", error);
+      setSyncStatus(error ? "error" : "saved");
+      if (!error) setLastSyncedAt(new Date());
+    }, 700);
+    return ()=>clearTimeout(t);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[checks, levels, user?.id]);
   const [shots,setShots] = useState([]);
   const [dragOver,setDragOver] = useState(false);
   const [analyzing,setAnalyzing] = useState(false);
@@ -440,9 +513,13 @@ export default function Home() {
                   <span style={{fontSize:"9px",color:"rgba(232,216,0,0.7)",lineHeight:1}}>+</span>
                 </div>
               </div>
-              <div style={{display:"flex",alignItems:"center",gap:"5px"}}>
-                <div style={{width:"6px",height:"6px",background:"#4ecb80",boxShadow:"0 0 8px #4ecb80",animation:"pulse 2s infinite"}}/>
-                <span style={{fontSize:"9px",color:"#4ecb80",letterSpacing:"0.12em"}}>ONLINE</span>
+              <div style={{display:"flex",alignItems:"center",gap:"12px"}}>
+                <MyPage user={user} ready={authReady} enabled={authEnabled} accent="#E8D800"
+                  syncStatus={syncStatus} lastSyncedAt={lastSyncedAt} progress={progressSummary}/>
+                <div style={{display:"flex",alignItems:"center",gap:"5px"}}>
+                  <div style={{width:"6px",height:"6px",background:"#4ecb80",boxShadow:"0 0 8px #4ecb80",animation:"pulse 2s infinite"}}/>
+                  <span style={{fontSize:"9px",color:"#4ecb80",letterSpacing:"0.12em"}}>ONLINE</span>
+                </div>
               </div>
             </div>
 
