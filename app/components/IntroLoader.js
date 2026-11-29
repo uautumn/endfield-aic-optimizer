@@ -12,15 +12,61 @@ const SEEN_KEY = "aic-intro-seen";
 const MAX_WAIT_MS = 7000; // 로딩이 늦어져도 이 시간이 지나면 강제로 진행
 const HOLD_MS = 450;      // 100%를 찍고 화면이 걷히기 전 잠깐 멈추는 시간
 const EXIT_MS = 600;      // 화면이 걷히는 애니메이션 길이 (globals.css와 맞춤)
-const FILL_RATIO = 0.6;   // 단계 시간 중 앞 60%는 차오르고, 나머지 40%는 멈춰 있음
+const FILL_RATIO = 0.7;   // 단계 시간 중 앞 70% 안에서 숫자가 오르고, 나머지는 멈춰 있음
+const JUMP_MS = 140;      // 숫자가 한 번 뛰어오를 때 걸리는 시간
 
-// 단계별 목표 %와 길이 (전체 약 2.8초 + 멈춤 + 걷힘)
+// 단계 정의 — 목표 %(range)와 길이(ms)는 접속할 때마다 아래 범위 안에서 랜덤으로 정해짐
+// (범위를 둔 이유: 완전 랜덤이면 한 번에 0→30%로 튀거나 한 단계가 너무 길어져서 어색함)
 const STAGES = [
-  { to: 26,  ms: 650, en: "PROTOCOL SYNC",     ko: "프로토콜 동기화" },
-  { to: 53,  ms: 750, en: "LOADING AIC DATA",  ko: "AIC 설비 데이터 로드" },
-  { to: 81,  ms: 750, en: "LINKING OPERATORS", ko: "오퍼레이터 연결" },
-  { to: 100, ms: 650, en: "SYSTEM READY",      ko: "가동 준비 완료", waitLoad: true },
+  { range: [18, 32],   ms: 650, en: "PROTOCOL SYNC",     ko: "프로토콜 동기화" },
+  { range: [44, 62],   ms: 750, en: "LOADING AIC DATA",  ko: "AIC 설비 데이터 로드" },
+  { range: [70, 86],   ms: 750, en: "LINKING OPERATORS", ko: "오퍼레이터 연결" },
+  { range: [100, 100], ms: 650, en: "SYSTEM READY",      ko: "가동 준비 완료", waitLoad: true },
 ];
+
+const rand = (a, b) => a + Math.random() * (b - a);
+const randInt = (a, b) => Math.round(rand(a, b));
+
+// 이번 접속의 진행 계획을 랜덤으로 만듦
+// - 단계마다 목표 %와 길이(±20%)가 달라짐
+// - 단계 안에서도 2~5번에 나눠, 크기가 제각각인 덩어리로 툭툭 뛰어오름 (실제 로딩처럼)
+function buildPlan() {
+  let prev = 0;
+  return STAGES.map((s) => {
+    const to = randInt(s.range[0], s.range[1]);
+    const ms = Math.round(s.ms * rand(0.8, 1.2));
+
+    const n = randInt(2, 5);
+    const weights = Array.from({ length: n }, () => rand(0.3, 1));
+    const sum = weights.reduce((a, b) => a + b, 0);
+    const times = Array.from({ length: n }, () => rand(0.05, 1)).sort((a, b) => a - b);
+
+    const keys = [];
+    let acc = prev;
+    weights.forEach((w, i) => {
+      acc += ((to - prev) * w) / sum;
+      keys.push({
+        t: times[i] * ms * FILL_RATIO - JUMP_MS, // 마지막 덩어리도 FILL_RATIO 안에 끝나게
+        v: i === n - 1 ? to : Math.round(acc),
+      });
+    });
+    keys.forEach((k) => { k.t = Math.max(0, k.t); });
+
+    const plan = { ...s, from: prev, to, ms, keys };
+    prev = to;
+    return plan;
+  });
+}
+
+// 단계 시작 후 elapsed ms 시점의 진행률 (덩어리마다 JUMP_MS 동안 빠르게 뛰고, 사이사이엔 멈춤)
+function valueAt(stage, elapsed) {
+  let v = stage.from;
+  for (const k of stage.keys) {
+    if (elapsed < k.t) break;
+    v += (k.v - v) * easeOut(Math.min(1, (elapsed - k.t) / JUMP_MS));
+  }
+  return v;
+}
 
 function preloadImage(src) {
   return new Promise((resolve) => {
@@ -61,7 +107,7 @@ export default function IntroLoader() {
     const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     let loaded = false;
     let idx = 0;
-    let from = 0;
+    const plan = buildPlan(); // 접속할 때마다 새로 랜덤 생성
     let stageStart = performance.now();
     let doneAt = 0;
     let finished = false;
@@ -95,9 +141,8 @@ export default function IntroLoader() {
         return;
       }
 
-      const s = STAGES[idx];
-      const t = Math.min(1, (now - stageStart) / (s.ms * FILL_RATIO));
-      let p = reduceMotion ? s.to : from + (s.to - from) * easeOut(t);
+      const s = plan[idx];
+      let p = reduceMotion ? s.to : valueAt(s, now - stageStart);
 
       // 마지막 단계: 실제 로딩이 안 끝났으면 92%에서 기다림
       const blocked = s.waitLoad && !loaded;
@@ -107,7 +152,6 @@ export default function IntroLoader() {
       if (!blocked && now - stageStart >= s.ms) {
         // 단계 완료 → 로그에 [ OK ] 표시하고 다음 단계로
         setProgress(s.to);
-        from = s.to;
         idx += 1;
         stageStart = now;
         setStage(idx);
