@@ -7,8 +7,9 @@ export async function GET(req) {
   }
 
   try {
+    // 지금 요청이 들어온 주소(배포된 사이트)의 크롤링 API를 호출
     const res = await fetch(
-      "https://endfield-omtimaizer.vercel.app/api/crawl",
+      `${new URL(req.url).origin}/api/crawl`,
       {
         method: "POST",
         headers: {

@@ -2,8 +2,9 @@ import "./globals.css";
 import IntroLoader from "./components/IntroLoader";
 
 export const metadata = {
-  title: "펠리카의 AIC 최적화 도구",
+  title: "Endfield AIC Optimizer",
   description: "명일방주: 엔드필드 공장 분석 & 최적화",
+  appleWebApp: { title: "Endfield AIC" },
 };
 
 // 같은 탭에서 이미 인트로를 봤다면 첫 화면이 그려지기 전에 표시해 둠

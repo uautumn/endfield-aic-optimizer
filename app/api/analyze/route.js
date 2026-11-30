@@ -1,5 +1,6 @@
 import { FACTORY_SYSTEM_PROMPT } from "../factory-prompt.js";
 import { guideForPrompt } from "@/lib/guideSources";
+import { searchGuides } from "@/lib/searchGuides";
 
 // RAG + 웹 검색 버전
 export async function POST(req) {
@@ -12,15 +13,8 @@ export async function POST(req) {
     let guideImages = [];
     if (searchQuery) {
       try {
-        const searchRes = await fetch(
-          "https://endfield-omtimaizer.vercel.app/api/search",
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ query: searchQuery, region, limit: 3 }),
-          }
-        );
-        const searchData = await searchRes.json();
+        // 사이트 주소로 HTTP 요청하지 않고 검색 함수를 바로 호출 (주소가 바뀌어도 그대로 동작)
+        const searchData = { results: await searchGuides({ query: searchQuery, region, limit: 3 }) };
 
         if (searchData.results && searchData.results.length > 0) {
           guideContext =

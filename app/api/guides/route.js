@@ -7,6 +7,7 @@ import { isMissingColumn, selectWithFallback, withPermissions, checkEditPermissi
 import { ipHash } from "@/lib/clientIp";
 import { findActiveBan, banResponse } from "@/lib/bans";
 import { scrapeUrl } from "@/lib/scrapeUrl";
+import { SITE_URL } from "@/lib/site";
 
 // 권한 규칙은 lib/guidePermissions.js 참고
 //   로그인해서 쓴 글 → 계정 주인·관리자 / 익명 글 → 글 비밀번호·관리자 / 옛 익명 글 → 관리자만
@@ -162,7 +163,7 @@ export async function POST(req) {
 // 공략글 목록 조회
 export async function GET(req) {
   try {
-    const urlStr = req.url.includes("://") ? req.url : `https://endfield-omtimaizer.vercel.app${req.url}`;
+    const urlStr = req.url.includes("://") ? req.url : `${SITE_URL}${req.url}`;
     const { searchParams } = new URL(urlStr);
     const region = searchParams.get("region");
     const mine = searchParams.get("mine") === "1";
@@ -269,7 +270,7 @@ export async function PUT(req) {
 // 공략글 삭제
 export async function DELETE(req) {
   try {
-    const urlStr = req.url.includes("://") ? req.url : `https://endfield-omtimaizer.vercel.app${req.url}`;
+    const urlStr = req.url.includes("://") ? req.url : `${SITE_URL}${req.url}`;
     const { searchParams } = new URL(urlStr);
     const id = searchParams.get("id");
     if (!id) return Response.json({ error: "id가 필요해요." }, { status: 400 });

@@ -1,8 +1,9 @@
 // 개인정보처리방침 / 서비스 약관 공용 레이아웃 (서버 컴포넌트)
 import Link from "next/link";
+import { SITE_URL } from "@/lib/site";
 
-export const SITE_NAME = "펠리카의 AIC 최적화 도구";
-export const SITE_URL = "https://endfield-omtimaizer.vercel.app";
+export const SITE_NAME = "Endfield AIC Optimizer";
+export { SITE_URL };
 export const CONTACT_EMAIL = "kjwxg7518@gmail.com";
 
 export function H2({ children }) {
