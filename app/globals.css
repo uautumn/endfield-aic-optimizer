@@ -341,20 +341,21 @@ html[data-intro-seen] .intro { display: none; }
 }
 .mp-root.is-open .mp-overlay { opacity: 1; }
 
+/* 화면 오른쪽에서 밀려 나오는 패널 (MY 버튼이 헤더 오른쪽에 있어서 같은 쪽에서 열림) */
 .mp-panel {
-  position: absolute; top: 0; left: 0; bottom: 0;
+  position: absolute; top: 0; right: 0; bottom: 0;
   width: min(420px, 88vw);
   display: flex; flex-direction: column;
   background: #070b10;
-  border-right: 1px solid color-mix(in srgb, var(--mp-accent) 30%, transparent);
-  box-shadow: 18px 0 60px rgba(0,0,0,0.55);
+  border-left: 1px solid color-mix(in srgb, var(--mp-accent) 30%, transparent);
+  box-shadow: -18px 0 60px rgba(0,0,0,0.55);
   color: #e8e4dc; font-family: monospace;
-  transform: translateX(-104%);
+  transform: translateX(104%);
   transition: transform 0.34s cubic-bezier(.2,.8,.2,1);
   will-change: transform;
 }
 .mp-root.is-open .mp-panel { transform: none; }
-/* 왼쪽 노란 세로선 (사이트 공통 장식) */
+/* 패널 안쪽 가장자리(페이지와 맞닿는 왼쪽)의 노란 세로선 (사이트 공통 장식) */
 .mp-panel::before {
   content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px;
   background: linear-gradient(180deg, var(--mp-accent), transparent 70%);
