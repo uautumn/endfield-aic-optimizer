@@ -209,7 +209,7 @@ export default function MyPage({ user, ready, enabled, accent = "#E8D800", syncS
                 <span className="mp-cardTitle">관리자</span>
                 <span className="mp-adminBadge">ADMIN</span>
               </div>
-              <p className="mp-muted">크롤링 관리 페이지로 이동해요. 관리자 계정으로 로그인돼 있으면 비밀번호 입력 없이 바로 열려요.</p>
+              <p className="mp-muted">공략·신고·제재·크롤링을 관리하는 관리자 페이지로 이동해요.</p>
               <Link href="/admin" className="mp-primary mp-adminBtn" onClick={() => setOpen(false)}>관리자 페이지 열기 →</Link>
             </section>
           )}

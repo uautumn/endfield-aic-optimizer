@@ -362,17 +362,6 @@ export async function POST(req) {
     const usedSearch = data.content?.some(
       b => b.type === "server_tool_use" || b.type === "web_search_tool_result"
     ) ?? false;
-    // 디버그용: 실제 검색 쿼리와 결과 URL을 서버 로그에 남김 (원인 파악 후 지워도 됨)
-    data.content?.forEach(b => {
-      if (b.type === "server_tool_use") {
-        console.log(`[${character}] 검색 쿼리:`, b.input?.query);
-      } else if (b.type === "web_search_tool_result") {
-        const urls = Array.isArray(b.content) ? b.content.map(r => r.url) : b.content;
-        console.log(`[${character}] 검색 결과:`, urls);
-      }
-    });
-    console.log(`[${character}] stop_reason:`, data.stop_reason);
-
     // 텍스트 블록만 추출 (tool_use, tool_result 블록 제외)
     const textBlocks = data.content?.filter(b => b.type === "text") || [];
     const finalText = textBlocks.map(b => b.text).join("\n");

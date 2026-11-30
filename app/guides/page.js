@@ -206,6 +206,7 @@ export default function GuidesPage() {
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [success, setSuccess] = useState(false);
+  const [urlNote, setUrlNote] = useState(null); // { ok, text } 출처 링크 읽기 결과
   const [error, setError] = useState(null);
   const [analyzing, setAnalyzing] = useState(false);
   const fileRef = useRef();
@@ -279,12 +280,13 @@ export default function GuidesPage() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "등록 실패");
       setSuccess(true);
+      setUrlNote(data.url_note ? { ok: false, text: data.url_note } : data.url_read ? { ok: true, text: "출처 링크 내용도 읽어서 AI 분석에 반영했어요." } : null);
       setForm({ title: "", region: "공통", author: "", content: "", sourceUrl: "" });
       setImage(null);
       setEditId(null);
       setEditPassword(null);
       setNewPassword("");
-      setTimeout(() => { setSuccess(false); setTab("list"); fetchGuides(filterRegion, mineOnly); }, 1500);
+      setTimeout(() => { setSuccess(false); setUrlNote(null); setTab("list"); fetchGuides(filterRegion, mineOnly); }, data.url_note ? 3500 : 1500);
     } catch (e) {
       setError(e.message);
     }
@@ -486,6 +488,7 @@ export default function GuidesPage() {
             {success && (
               <div style={{ padding: "10px 14px", background: "rgba(78,203,128,0.1)", borderLeft: "2px solid #4ecb80", fontSize: "11px", color: "#4ecb80", marginBottom: "12px" }}>
                 ✓ 공략이 등록됐어요! {image ? "이미지도 AI가 분석했어요 ✦" : "AI 분석에 반영될 거예요 ✦"}
+                {urlNote && <div style={{ marginTop: "4px", fontSize: "10px", color: urlNote.ok ? "#4ecb80" : "#FF8A3D" }}>{urlNote.ok ? "✓ " : "!! "}{urlNote.text}</div>}
               </div>
             )}
 
@@ -498,7 +501,7 @@ export default function GuidesPage() {
 
             <button onClick={handleSubmit} disabled={submitting}
               style={{ width: "100%", padding: "13px", border: "1px solid " + (submitting ? C.mintBd : C.mint + "99"), background: submitting ? "transparent" : "linear-gradient(135deg," + C.mint + "20," + C.mint + "08)", color: submitting ? C.dim : C.mint, fontSize: "11px", fontWeight: "bold", cursor: submitting ? "not-allowed" : "pointer", fontFamily: "monospace", letterSpacing: "0.15em", clipPath: CP16 }}>
-              {submitting ? (analyzing ? "[ AI 이미지 분석 중... ]" : editId ? "[ 수정 중... ]" : "[ 등록 중... ]") : editId ? "[ 공략 수정하기 ]" : "[ 공략 등록하기 ]"}
+              {submitting ? (analyzing ? "[ AI 이미지 분석 중... ]" : !editId && form.sourceUrl ? "[ 링크 읽는 중... ]" : editId ? "[ 수정 중... ]" : "[ 등록 중... ]") : editId ? "[ 공략 수정하기 ]" : "[ 공략 등록하기 ]"}
             </button>
 
             <div style={{ marginTop: "12px", padding: "10px 14px", background: C.bg2, border: "1px solid " + C.line, fontSize: "9px", color: C.sub, lineHeight: "1.7" }}>

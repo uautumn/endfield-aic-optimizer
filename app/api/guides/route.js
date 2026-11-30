@@ -6,6 +6,7 @@ import { hashPassword, validatePassword } from "@/lib/guidePassword";
 import { isMissingColumn, selectWithFallback, withPermissions, checkEditPermission } from "@/lib/guidePermissions";
 import { ipHash } from "@/lib/clientIp";
 import { findActiveBan, banResponse } from "@/lib/bans";
+import { scrapeUrl, stripUrlSection, URL_SECTION } from "@/lib/scrapeUrl";
 
 // 권한 규칙은 lib/guidePermissions.js 참고
 //   로그인해서 쓴 글 → 계정 주인·관리자 / 익명 글 → 글 비밀번호·관리자 / 옛 익명 글 → 관리자만
@@ -34,12 +35,13 @@ export async function POST(req) {
     let imageAnalysis = "";
     let urlContent = "";
 
-    // 0. URL이 있으면 내용 스크래핑
+    // 0. 출처 URL이 있으면 본문을 읽어 와서 공략 내용·임베딩에 같이 넣음 (AI가 참고하도록)
+    let urlNote = null;
     if (sourceUrl && sourceUrl.trim()) {
       try {
         urlContent = await scrapeUrl(sourceUrl.trim());
       } catch (e) {
-        console.error("URL 스크래핑 실패:", e.message);
+        urlNote = `링크 내용을 읽지 못했어요: ${e.message}`;
       }
     }
 
@@ -115,7 +117,7 @@ export async function POST(req) {
     const row = {
       title,
       region: region || "공통",
-      content: content + (urlContent ? "\n\n[참고 URL 내용]\n" + urlContent : "") + (imageAnalysis ? "\n\n[AI 이미지 분석]\n" + imageAnalysis : ""),
+      content: content + (urlContent ? `\n\n${URL_SECTION}\n` + urlContent : "") + (imageAnalysis ? "\n\n[AI 이미지 분석]\n" + imageAnalysis : ""),
       source_url: sourceUrl || null,
       author: author || "익명",
       image_url: imageUrl,
@@ -138,7 +140,7 @@ export async function POST(req) {
     if (error) throw new Error(error.message);
 
     const { embedding: _omit, ...saved } = data; // 큰 임베딩 배열은 응답에서 제외
-    return Response.json({ success: true, guide: withPermissions(saved, me) });
+    return Response.json({ success: true, guide: withPermissions(saved, me), url_read: !!urlContent, url_note: urlNote });
   } catch (e) {
     return Response.json({ error: e.message }, { status: 500 });
   }
@@ -183,7 +185,8 @@ export async function GET(req) {
 // 공략글 수정
 export async function PUT(req) {
   try {
-    const { id, title, region, content, author, sourceUrl, password } = await req.json();
+    const { id, title, region, author, sourceUrl, password, content: rawContent } = await req.json();
+    let content = rawContent;
     if (!id || !title || !content) {
       return Response.json({ error: "id, 제목, 내용은 필수예요." }, { status: 400 });
     }
@@ -196,6 +199,22 @@ export async function PUT(req) {
     if (!isAdmin(me)) {
       const banned = banResponse(await findActiveBan({ userId: me?.id, ipHash: me ? null : ipHash(req) }, "post"), "post");
       if (banned) return banned;
+    }
+
+    // 출처 URL이 바뀌었으면 예전 링크 내용을 떼고 새 링크를 다시 읽음
+    const newUrl = (sourceUrl || "").trim();
+    let urlRead = false, urlNote = null;
+    const { data: prev } = await supabase.from("guides").select("source_url").eq("id", id).maybeSingle();
+    if ((prev?.source_url || "") !== newUrl) {
+      content = stripUrlSection(content);
+      if (newUrl) {
+        try {
+          content += `\n\n${URL_SECTION}\n` + await scrapeUrl(newUrl);
+          urlRead = true;
+        } catch (e) {
+          urlNote = `링크 내용을 읽지 못했어요: ${e.message}`;
+        }
+      }
     }
 
     // 임베딩 재생성
@@ -216,13 +235,13 @@ export async function PUT(req) {
 
     const { data, error } = await supabase
       .from("guides")
-      .update({ title, region: region || "공통", content, author: author || "익명", embedding, source_url: sourceUrl || null })
+      .update({ title, region: region || "공통", content, author: author || "익명", embedding, source_url: newUrl || null })
       .eq("id", id)
       .select("id, title, region, author, created_at")
       .single();
 
     if (error) throw new Error(error.message);
-    return Response.json({ success: true, guide: data });
+    return Response.json({ success: true, guide: data, url_read: urlRead, url_note: urlNote });
   } catch (e) {
     return Response.json({ error: e.message }, { status: 500 });
   }
