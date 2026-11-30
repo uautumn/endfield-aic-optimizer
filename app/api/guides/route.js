@@ -4,6 +4,8 @@ import { getRequestUser } from "@/lib/authUser";
 import { isAdmin } from "@/lib/admin";
 import { hashPassword, validatePassword } from "@/lib/guidePassword";
 import { isMissingColumn, selectWithFallback, withPermissions, checkEditPermission } from "@/lib/guidePermissions";
+import { ipHash } from "@/lib/clientIp";
+import { findActiveBan, banResponse } from "@/lib/bans";
 
 // 권한 규칙은 lib/guidePermissions.js 참고
 //   로그인해서 쓴 글 → 계정 주인·관리자 / 익명 글 → 글 비밀번호·관리자 / 옛 익명 글 → 관리자만
@@ -17,6 +19,11 @@ export async function POST(req) {
     if (!title || !content) {
       return Response.json({ error: "제목과 내용은 필수예요." }, { status: 400 });
     }
+    // 이용 제한(글 작성 금지) 중이면 막기 — 계정 또는 익명 IP 해시 기준
+    const myIp = ipHash(req);
+    const banned = banResponse(await findActiveBan({ userId: me?.id, ipHash: me ? null : myIp }, "post"), "post");
+    if (banned) return banned;
+
     // 로그인하지 않았으면 글 비밀번호 필수 (나중에 본인이 수정·삭제할 때 씀)
     if (!me) {
       const pwError = validatePassword(password);
@@ -114,13 +121,14 @@ export async function POST(req) {
       image_url: imageUrl,
       embedding,
     };
-    // 로그인 → 작성자 계정 연결 / 비로그인 → 글 비밀번호 해시 저장
+    // 로그인 → 작성자 계정 연결 / 비로그인 → 글 비밀번호 해시 + IP 해시(제재용) 저장
     const owner = me
       ? { user_id: me.id, edit_password_hash: null }
       : { user_id: null, edit_password_hash: await hashPassword(password) };
+    const authorIp = me ? {} : { author_ip_hash: myIp };
 
     // SQL을 아직 실행 안 해서 컬럼이 없으면 있는 컬럼까지만 저장
-    const attempts = [{ ...row, ...owner }, { ...row, user_id: owner.user_id }, row];
+    const attempts = [{ ...row, ...owner, ...authorIp }, { ...row, ...owner }, { ...row, user_id: owner.user_id }, row];
     let data, error;
     for (const r of attempts) {
       ({ data, error } = await supabase.from("guides").insert(r).select("*").single());
@@ -183,6 +191,12 @@ export async function PUT(req) {
     const me = await getRequestUser(req);
     const denied = await checkEditPermission(id, me, password);
     if (denied) return denied;
+
+    // 이용 제한(글 작성 금지) 중이면 수정도 막기 (관리자는 제외)
+    if (!isAdmin(me)) {
+      const banned = banResponse(await findActiveBan({ userId: me?.id, ipHash: me ? null : ipHash(req) }, "post"), "post");
+      if (banned) return banned;
+    }
 
     // 임베딩 재생성
     const embedRes = await fetch("https://api.openai.com/v1/embeddings", {

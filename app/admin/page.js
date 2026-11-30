@@ -3,6 +3,18 @@ import { useState, useEffect } from "react";
 import Link from "next/link";
 import MyPage from "../components/MyPage";
 import { useSession, authHeader } from "@/lib/useSession";
+import GuidesTab from "./GuidesTab";
+import ReportsTab from "./ReportsTab";
+import BansTab from "./BansTab";
+import { adminFetch } from "./adminUi";
+
+// 관리자 로그인 시 탭 4개, CRAWL_SECRET으로만 들어오면 크롤링 관리만
+const TABS = [
+  ["guides", "공략 관리"],
+  ["reports", "신고 관리"],
+  ["bans", "제재 관리"],
+  ["crawl", "크롤링 관리"],
+];
 
 const C = {
   mint: "#1ec8a0", mintBd: "#1ec8a044",
@@ -33,6 +45,13 @@ export default function AdminPage() {
   const { user, ready: authReady, enabled: authEnabled } = useSession();
   const [access, setAccess] = useState("checking");
   const [showSecret, setShowSecret] = useState(false);
+  const [tab, setTab] = useState("guides");
+  const [pendingReports, setPendingReports] = useState(0); // 탭에 표시할 대기 중 신고 수
+
+  const refreshBadge = async () => {
+    try { const d = await adminFetch("/api/admin/reports?status=pending"); setPendingReports(d.counts?.pending || 0); }
+    catch { /* 신고 테이블이 아직 없으면 무시 */ }
+  };
 
   useEffect(() => {
     if (!authReady) return;
@@ -43,7 +62,7 @@ export default function AdminPage() {
         const res = await fetch("/api/me", { headers: await authHeader() });
         const data = await res.json();
         if (!alive) return;
-        if (data.is_admin) { setAccess("admin"); fetchStatus(""); }
+        if (data.is_admin) { setAccess("admin"); fetchStatus(""); refreshBadge(); }
         else setAccess("denied");
       } catch { if (alive) setAccess("denied"); }
     })();
@@ -153,14 +172,14 @@ export default function AdminPage() {
     <div style={{ minHeight: "100vh", background: C.bg, fontFamily: "monospace", color: C.text }}>
       <div style={{ position: "fixed", inset: 0, backgroundImage: "repeating-linear-gradient(0deg,transparent,transparent 3px,rgba(30,200,160,0.015) 3px,rgba(30,200,160,0.015) 4px)", pointerEvents: "none" }} />
 
-      <div style={{ position: "relative", zIndex: 1, maxWidth: "640px", margin: "0 auto", padding: "24px 16px 48px" }}>
+      <div style={{ position: "relative", zIndex: 1, maxWidth: "760px", margin: "0 auto", padding: "24px 16px 48px" }}>
 
         {/* 헤더 */}
         <div style={{ marginBottom: "20px", paddingBottom: "14px", borderBottom: "1px solid " + C.mintBd, position: "relative" }}>
           <div style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: "3px", background: "linear-gradient(180deg," + C.mint + ",transparent)" }} />
           <div style={{ marginLeft: "10px" }}>
-            <div style={{ fontSize: "8px", color: C.sub, letterSpacing: "0.2em", marginBottom: "3px" }}>// ADMIN · CRAWL MANAGEMENT</div>
-            <div style={{ fontSize: "20px", fontWeight: "bold", color: C.mint }}>크롤링 관리</div>
+            <div style={{ fontSize: "8px", color: C.sub, letterSpacing: "0.2em", marginBottom: "3px" }}>// ADMIN CONSOLE</div>
+            <div style={{ fontSize: "20px", fontWeight: "bold", color: C.mint }}>관리자 페이지</div>
           </div>
           <div style={{ position: "absolute", right: 0, top: "50%", transform: "translateY(-50%)", display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "6px" }}>
             <MyPage user={user} ready={authReady} enabled={authEnabled} accent={C.mint} />
@@ -169,12 +188,11 @@ export default function AdminPage() {
         </div>
 
         {/* 인증 */}
-        {!authed && (access === "checking" || access === "admin") ? (
+        {access === "checking" ? (
           <div style={{ textAlign: "center", padding: "48px 20px", fontSize: "11px", color: C.sub, letterSpacing: "0.1em" }}>
-            {access === "admin" ? "관리자 확인됨 · 불러오는 중..." : "권한 확인 중..."}
-            {error && <div style={{ fontSize: "10px", color: "#ff6666", marginTop: "10px" }}>!! {error}</div>}
+            권한 확인 중...
           </div>
-        ) : !authed ? (
+        ) : access !== "admin" && !authed ? (
           <div>
           <div style={{ background: C.bg2, border: "1px solid rgba(255,138,61,0.4)", padding: "20px", clipPath: CP16, marginBottom: "10px" }}>
             <div style={{ fontSize: "9px", color: "#FF8A3D", letterSpacing: "0.15em", marginBottom: "8px" }}>// ACCESS RESTRICTED</div>
@@ -209,6 +227,30 @@ export default function AdminPage() {
           </div>
         ) : (
           <div>
+          {/* 탭 (관리자 로그인일 때만) */}
+          {access === "admin" ? (
+            <div role="tablist" style={{ display: "flex", marginBottom: "16px", borderBottom: "1px solid " + C.line }}>
+              {TABS.map(([key, label]) => (
+                <button key={key} role="tab" aria-selected={tab === key} onClick={() => setTab(key)}
+                  style={{ flex: 1, padding: "8px 4px 10px", border: "none", borderBottom: "2px solid " + (tab === key ? C.mint : "transparent"), background: "transparent", color: tab === key ? C.mint : C.sub, fontSize: "11px", fontWeight: tab === key ? "bold" : "normal", cursor: "pointer", fontFamily: "monospace", marginBottom: "-1px", whiteSpace: "nowrap" }}>
+                  {label}
+                  {key === "reports" && pendingReports > 0 && (
+                    <span style={{ marginLeft: "5px", fontSize: "9px", padding: "0 5px", background: "#ff444433", color: "#ff6666" }}>{pendingReports}</span>
+                  )}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div style={{ fontSize: "9px", color: C.sub, marginBottom: "12px", lineHeight: 1.7 }}>
+              CRAWL_SECRET으로 들어와서 크롤링 관리만 쓸 수 있어요. 공략·신고·제재 관리는 관리자 계정으로 로그인해 주세요.
+            </div>
+          )}
+          {access === "admin" && tab === "guides" && <GuidesTab onChanged={refreshBadge} />}
+          {access === "admin" && tab === "reports" && <ReportsTab onChanged={refreshBadge} />}
+          {access === "admin" && tab === "bans" && <BansTab onChanged={refreshBadge} />}
+          {(access !== "admin" || tab === "crawl") && (
+          <div>
+            {error && <div style={{ fontSize: "10px", color: "#ff6666", marginBottom: "10px" }}>!! {error}</div>}
 
             {/* DB 상태 */}
             <div style={{ background: C.bg2, border: "1px solid " + C.mintBd, padding: "14px 16px", marginBottom: "12px", clipPath: CP16, position: "relative", overflow: "hidden" }}>
@@ -306,6 +348,8 @@ export default function AdminPage() {
               🔍 1단계에서 키워드로 공장 관련 글만 필터링해요<br />
               ⚡ 2단계를 3개씩 나눠서 Vercel 10초 제한 우회해요
             </div>
+          </div>
+          )}
           </div>
         )}
       </div>

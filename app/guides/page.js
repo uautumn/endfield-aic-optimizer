@@ -3,6 +3,7 @@ import { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import MyPage from "../components/MyPage";
 import { useSession, authHeader } from "@/lib/useSession";
+import { REPORT_REASONS } from "@/lib/reportReasons";
 
 const C = {
   mint: "#1ec8a0", mintBd: "#1ec8a044",
@@ -65,6 +66,29 @@ function GuideCard({ guide, onEdit, onDelete }) {
     } catch (e) { setPwError(e.message); }
     setPwBusy(false);
   };
+  // 신고
+  const [reportOpen, setReportOpen] = useState(false);
+  const [reason, setReason] = useState("");
+  const [detail, setDetail] = useState("");
+  const [reportMsg, setReportMsg] = useState(null); // { ok, text }
+  const [reportBusy, setReportBusy] = useState(false);
+  const sendReport = async () => {
+    if (!reason) { setReportMsg({ ok: false, text: "신고 사유를 골라 주세요." }); return; }
+    setReportBusy(true); setReportMsg(null);
+    try {
+      const res = await fetch("/api/reports", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...(await authHeader()) },
+        body: JSON.stringify({ guide_id: guide.id, reason, detail }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "신고하지 못했어요.");
+      setReportMsg({ ok: true, text: "신고가 접수됐어요. 관리자가 확인할게요." });
+      setReason(""); setDetail("");
+      setTimeout(() => { setReportOpen(false); setReportMsg(null); }, 1600);
+    } catch (e) { setReportMsg({ ok: false, text: e.message }); }
+    setReportBusy(false);
+  };
   const btn = (color, border) => ({ fontSize: "9px", padding: "3px 8px", border: "1px solid " + border, background: "transparent", color, cursor: "pointer", fontFamily: "monospace" });
   const regionColor = guide.region === "4번 협곡" ? "#FF6B00" : guide.region === "무릉" ? "#1ec8a0" : "#94A3B8";
   return (
@@ -95,8 +119,35 @@ function GuideCard({ guide, onEdit, onDelete }) {
           </>) : guide.is_anonymous ? (
             <span title="작성자를 확인할 수 없는 예전 글이라 관리자만 수정·삭제할 수 있어요" style={{ fontSize: "10px", color: C.sub, padding: "0 4px" }}>🔒</span>
           ) : null}
+          {!guide.is_mine && (
+            <button onClick={() => { setReportOpen(v => !v); setReportMsg(null); }} title="이 공략 신고하기"
+              style={{ ...btn("#c98a8a", "#c98a8a44"), padding: "3px 6px" }}>신고</button>
+          )}
         </div>
       </div>
+      {/* 신고 */}
+      {reportOpen && (
+        <div style={{ padding: "10px 14px", borderTop: "1px solid " + C.dim, background: "rgba(255,102,102,0.04)" }}>
+          <div style={{ fontSize: "9px", color: "#c98a8a", marginBottom: "8px" }}>// 이 공략을 신고하는 이유를 골라 주세요</div>
+          <div role="radiogroup" aria-label="신고 사유" style={{ display: "flex", gap: "5px", flexWrap: "wrap", marginBottom: "8px" }}>
+            {Object.entries(REPORT_REASONS).map(([k, label]) => (
+              <button key={k} role="radio" aria-checked={reason === k} onClick={() => setReason(k)}
+                style={{ fontSize: "10px", padding: "4px 9px", fontFamily: "monospace", cursor: "pointer",
+                  border: "1px solid " + (reason === k ? "#ff6666aa" : C.mintBd), background: reason === k ? "#ff666618" : "transparent",
+                  color: reason === k ? "#ff8888" : C.sub }}>{label}</button>
+            ))}
+          </div>
+          <textarea value={detail} onChange={e => setDetail(e.target.value)} maxLength={500} rows={2}
+            placeholder={reason === "other" ? "어떤 문제인지 적어 주세요 (필수)" : "자세한 내용 (선택, 500자까지)"} aria-label="신고 상세 내용"
+            style={{ ...inputStyle, padding: "7px 10px", fontSize: "11px", resize: "vertical", marginBottom: "8px" }} />
+          <div style={{ display: "flex", gap: "6px", alignItems: "center" }}>
+            <span style={{ fontSize: "9px", color: C.sub, flex: 1 }}>허위 신고가 반복되면 신고 기능이 제한될 수 있어요.</span>
+            <button onClick={() => { setReportOpen(false); setReportMsg(null); }} style={{ ...btn(C.sub, C.mintBd), padding: "4px 10px" }}>취소</button>
+            <button onClick={sendReport} disabled={reportBusy} style={{ ...btn("#ff6666", "#ff666688"), padding: "4px 12px" }}>{reportBusy ? "보내는 중" : "신고하기"}</button>
+          </div>
+          {reportMsg && <div style={{ fontSize: "10px", color: reportMsg.ok ? "#4ecb80" : "#ff6666", marginTop: "6px" }}>{reportMsg.text}</div>}
+        </div>
+      )}
       {/* 익명 글 비밀번호 입력 */}
       {pwMode && (
         <div style={{ padding: "10px 14px", borderTop: "1px solid " + C.dim, background: "rgba(30,200,160,0.04)" }}>
@@ -282,10 +333,10 @@ export default function GuidesPage() {
                 </button>
               ))}
               {isAdmin && (
-                <span title="관리자 계정이라 모든 공략을 수정·삭제할 수 있어요"
-                  style={{ alignSelf: "center", marginLeft: user ? "auto" : 0, fontSize: "9px", padding: "3px 8px", border: "1px solid rgba(255,107,0,0.5)", color: "#FF8A3D", letterSpacing: "0.1em" }}>
-                  ADMIN
-                </span>
+                <Link href="/admin" title="공략 수정·삭제, 신고 처리는 관리자 페이지에서 해요"
+                  style={{ alignSelf: "center", marginLeft: user ? "auto" : 0, fontSize: "9px", padding: "3px 8px", border: "1px solid rgba(255,138,61,0.5)", color: "#FF8A3D", letterSpacing: "0.06em", textDecoration: "none" }}>
+                  관리자 페이지에서 관리 →
+                </Link>
               )}
               {user && (
                 <button onClick={() => setMineOnly(v => !v)}
