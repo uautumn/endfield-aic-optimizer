@@ -9,7 +9,7 @@ const EFFECTIVE_DATE = "2026년 11월 30일";
 
 // ⚠ Supabase 대시보드 → Project Settings → General 에서 "Region"을 확인해서 바꿔 주세요
 //    예: 서울이면 "대한민국(서울)", 도쿄면 "일본(도쿄)", 미국 동부면 "미국(버지니아)"
-const SUPABASE_REGION = "ap-northeast-2";
+const SUPABASE_REGION = "대한민국(서울)";
 
 export default function PrivacyPage() {
   return (
