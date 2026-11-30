@@ -497,3 +497,8 @@ html[data-intro-seen] .intro { display: none; }
 .mp-legal { display: flex; justify-content: center; gap: 14px; font-size: 9px; }
 .mp-legal a { color: rgba(232,228,220,0.45); text-decoration: none; }
 .mp-legal a:hover { color: var(--mp-accent); text-decoration: underline; }
+
+/* 마이페이지 관리자 카드 */
+.mp-adminCard { border-color: rgba(255,138,61,0.35); }
+.mp-adminBadge { font-size: 8px; letter-spacing: 0.16em; padding: 2px 7px; border: 1px solid rgba(255,138,61,0.55); color: #FF8A3D; }
+.mp-adminBtn { --mp-accent: #FF8A3D; }

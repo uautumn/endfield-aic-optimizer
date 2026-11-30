@@ -1,41 +1,26 @@
 import { supabase } from "@/lib/supabase";
 import { getRequestUser } from "@/lib/authUser";
 
-// 공략 권한 규칙
-// - 로그인한 상태로 쓴 공략: user_id가 저장되고, 작성자 본인만 수정·삭제 가능
-// - 로그인 없이 쓴 공략(user_id 없음, 기존 공략 포함): 지금처럼 누구나 수정·삭제 가능
-// 응답에는 user_id를 그대로 내보내지 않고 is_mine / can_edit만 계산해서 넘김
-function withPermissions(guide, me) {
-  const { user_id, ...rest } = guide;
-  const isMine = !!me && user_id === me.id;
-  return { ...rest, is_mine: isMine, can_edit: !user_id || isMine };
-}
+import { isAdmin } from "@/lib/admin";
+import { hashPassword, validatePassword } from "@/lib/guidePassword";
+import { isMissingColumn, selectWithFallback, withPermissions, checkEditPermission } from "@/lib/guidePermissions";
 
-// supabase/login-setup.sql을 아직 실행 안 해서 guides.user_id 컬럼이 없는 경우
-// → 에러 대신 예전 방식(작성자 구분 없음)으로 동작하게 함
-const isMissingUserIdColumn = (error) =>
-  error && (error.code === "42703" || /user_id/.test(error.message || "")) && /column|does not exist/i.test(error.message || "");
-
-// 수정·삭제 전에 권한 확인 → 문제가 있으면 Response, 괜찮으면 null
-async function checkEditPermission(id, me) {
-  const { data: guide, error } = await supabase.from("guides").select("user_id").eq("id", id).maybeSingle();
-  if (isMissingUserIdColumn(error)) return null;
-  if (error) throw new Error(error.message);
-  if (!guide) return Response.json({ error: "공략을 찾을 수 없어요." }, { status: 404 });
-  if (guide.user_id && guide.user_id !== me?.id) {
-    return Response.json({ error: "작성자 본인만 수정·삭제할 수 있어요." }, { status: 403 });
-  }
-  return null;
-}
+// 권한 규칙은 lib/guidePermissions.js 참고
+//   로그인해서 쓴 글 → 계정 주인·관리자 / 익명 글 → 글 비밀번호·관리자 / 옛 익명 글 → 관리자만
 
 // 공략글 등록 (이미지 포함)
 export async function POST(req) {
   try {
     const me = await getRequestUser(req);
-    const { title, region, content, author, imageData, imageType, sourceUrl } = await req.json();
+    const { title, region, content, author, imageData, imageType, sourceUrl, password } = await req.json();
 
     if (!title || !content) {
       return Response.json({ error: "제목과 내용은 필수예요." }, { status: 400 });
+    }
+    // 로그인하지 않았으면 글 비밀번호 필수 (나중에 본인이 수정·삭제할 때 씀)
+    if (!me) {
+      const pwError = validatePassword(password);
+      if (pwError) return Response.json({ error: pwError }, { status: 400 });
     }
 
     let imageUrl = null;
@@ -129,18 +114,23 @@ export async function POST(req) {
       image_url: imageUrl,
       embedding,
     };
-    const insert = (r, cols) => supabase.from("guides").insert(r).select(cols).single();
-    const BASE_COLS = "id, title, region, author, created_at, content, image_url, source_url";
+    // 로그인 → 작성자 계정 연결 / 비로그인 → 글 비밀번호 해시 저장
+    const owner = me
+      ? { user_id: me.id, edit_password_hash: null }
+      : { user_id: null, edit_password_hash: await hashPassword(password) };
 
-    // 로그인한 상태면 작성자 계정 연결
-    let { data, error } = await insert({ ...row, user_id: me?.id ?? null }, BASE_COLS + ", user_id");
-    if (isMissingUserIdColumn(error)) {
-      ({ data, error } = await insert(row, BASE_COLS));
+    // SQL을 아직 실행 안 해서 컬럼이 없으면 있는 컬럼까지만 저장
+    const attempts = [{ ...row, ...owner }, { ...row, user_id: owner.user_id }, row];
+    let data, error;
+    for (const r of attempts) {
+      ({ data, error } = await supabase.from("guides").insert(r).select("*").single());
+      if (!isMissingColumn(error)) break;
     }
 
     if (error) throw new Error(error.message);
 
-    return Response.json({ success: true, guide: withPermissions(data, me) });
+    const { embedding: _omit, ...saved } = data; // 큰 임베딩 배열은 응답에서 제외
+    return Response.json({ success: true, guide: withPermissions(saved, me) });
   } catch (e) {
     return Response.json({ error: e.message }, { status: 500 });
   }
@@ -169,16 +159,14 @@ export async function GET(req) {
       if (mine) q = q.eq("user_id", me.id);
       return q;
     };
-    const BASE_COLS = "id, title, region, author, created_at, content, image_url, source_url";
-
-    let { data, error } = await buildQuery(BASE_COLS + ", user_id");
-    if (isMissingUserIdColumn(error)) {
-      if (mine) return Response.json({ guides: [] });
-      ({ data, error } = await buildQuery(BASE_COLS));
+    const { data, error } = await selectWithFallback(buildQuery);
+    if (error) {
+      if (mine && isMissingColumn(error)) return Response.json({ guides: [] });
+      throw new Error(error.message);
     }
-    if (error) throw new Error(error.message);
+    if (mine && data.length && !("user_id" in data[0])) return Response.json({ guides: [] });
 
-    return Response.json({ guides: data.map(g => withPermissions(g, me)) });
+    return Response.json({ guides: data.map(g => withPermissions(g, me)), viewer: { is_admin: isAdmin(me) } });
   } catch (e) {
     return Response.json({ error: e.message }, { status: 500 });
   }
@@ -187,13 +175,13 @@ export async function GET(req) {
 // 공략글 수정
 export async function PUT(req) {
   try {
-    const { id, title, region, content, author, sourceUrl } = await req.json();
+    const { id, title, region, content, author, sourceUrl, password } = await req.json();
     if (!id || !title || !content) {
       return Response.json({ error: "id, 제목, 내용은 필수예요." }, { status: 400 });
     }
 
     const me = await getRequestUser(req);
-    const denied = await checkEditPermission(id, me);
+    const denied = await checkEditPermission(id, me, password);
     if (denied) return denied;
 
     // 임베딩 재생성
@@ -235,7 +223,8 @@ export async function DELETE(req) {
     if (!id) return Response.json({ error: "id가 필요해요." }, { status: 400 });
 
     const me = await getRequestUser(req);
-    const denied = await checkEditPermission(id, me);
+    const { password } = await req.json().catch(() => ({})); // 익명 글이면 본문에 글 비밀번호
+    const denied = await checkEditPermission(id, me, password);
     if (denied) return denied;
 
     const { error } = await supabase.from("guides").delete().eq("id", id);

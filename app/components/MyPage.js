@@ -46,6 +46,7 @@ export default function MyPage({ user, ready, enabled, accent = "#E8D800", syncS
   const [myGuides, setMyGuides] = useState(null); // null = 아직 안 불러옴
   const [guidesError, setGuidesError] = useState(null);
   const [copied, setCopied] = useState(false);
+  const [isAdmin, setIsAdmin] = useState(false); // 서버가 관리자라고 확인해 준 경우에만 true
   const closeRef = useRef(null);
   const triggerRef = useRef(null);
   const panelRef = useRef(null);
@@ -93,6 +94,20 @@ export default function MyPage({ user, ready, enabled, accent = "#E8D800", syncS
 
   // 로그아웃하면 목록 비우기
   useEffect(() => { if (!user) setMyGuides(null); }, [user]);
+
+  // 관리자 여부는 서버에 물어봄 (관리자 이메일 목록을 브라우저에 두지 않기 위해)
+  useEffect(() => {
+    if (!user) { setIsAdmin(false); return; }
+    let alive = true;
+    (async () => {
+      try {
+        const res = await fetch("/api/me", { headers: await authHeader() });
+        const data = await res.json();
+        if (alive) setIsAdmin(!!data.is_admin);
+      } catch { if (alive) setIsAdmin(false); }
+    })();
+    return () => { alive = false; };
+  }, [user]);
 
   const copyEmail = async () => {
     try {
@@ -184,6 +199,18 @@ export default function MyPage({ user, ready, enabled, accent = "#E8D800", syncS
               </div>
               <button className="mp-ghost" disabled={busy}
                 onClick={async () => { setBusy(true); await signOut(); setBusy(false); }}>로그아웃</button>
+            </section>
+          )}
+
+          {/* 관리자 계정에만 보이는 관리자 페이지 바로가기 */}
+          {user && isAdmin && (
+            <section className="mp-card mp-adminCard">
+              <div className="mp-cardHead">
+                <span className="mp-cardTitle">관리자</span>
+                <span className="mp-adminBadge">ADMIN</span>
+              </div>
+              <p className="mp-muted">크롤링 관리 페이지로 이동해요. 관리자 계정으로 로그인돼 있으면 비밀번호 입력 없이 바로 열려요.</p>
+              <Link href="/admin" className="mp-primary mp-adminBtn" onClick={() => setOpen(false)}>관리자 페이지 열기 →</Link>
             </section>
           )}
 

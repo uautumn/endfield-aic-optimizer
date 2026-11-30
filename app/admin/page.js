@@ -1,6 +1,8 @@
 "use client";
 import { useState, useEffect } from "react";
 import Link from "next/link";
+import MyPage from "../components/MyPage";
+import { useSession, authHeader } from "@/lib/useSession";
 
 const C = {
   mint: "#1ec8a0", mintBd: "#1ec8a044",
@@ -26,13 +28,36 @@ export default function AdminPage() {
   const [log, setLog] = useState([]);
   const [error, setError] = useState(null);
 
+  // 입장 확인: 관리자 계정으로 로그인했으면 비밀번호 없이 바로 열림
+  //   checking → admin(자동 입장) / denied(관리자 아님 → 안내 + CRAWL_SECRET 예비 입장)
+  const { user, ready: authReady, enabled: authEnabled } = useSession();
+  const [access, setAccess] = useState("checking");
+  const [showSecret, setShowSecret] = useState(false);
+
+  useEffect(() => {
+    if (!authReady) return;
+    if (!user) { setAccess("denied"); return; }
+    let alive = true;
+    (async () => {
+      try {
+        const res = await fetch("/api/me", { headers: await authHeader() });
+        const data = await res.json();
+        if (!alive) return;
+        if (data.is_admin) { setAccess("admin"); fetchStatus(""); }
+        else setAccess("denied");
+      } catch { if (alive) setAccess("denied"); }
+    })();
+    return () => { alive = false; };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authReady, user?.id]);
+
   const addLog = msg => setLog(prev => [`[${new Date().toLocaleTimeString("ko-KR")}] ${msg}`, ...prev].slice(0, 30));
 
   const call = async (body) => {
     const res = await fetch("/api/crawl", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...body, _secret: secret }),
+      headers: { "Content-Type": "application/json", ...(await authHeader()) }, // 관리자 로그인 토큰
+      body: JSON.stringify({ ...body, ...(secret ? { _secret: secret } : {}) }),  // 또는 CRAWL_SECRET
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || "실패");
@@ -43,8 +68,8 @@ export default function AdminPage() {
     try {
       const res = await fetch("/api/crawl", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "status", _secret: sk }),
+        headers: { "Content-Type": "application/json", ...(await authHeader()) },
+        body: JSON.stringify({ action: "status", ...(sk ? { _secret: sk } : {}) }),
       });
       const data = await res.json();
       if (res.ok && !data.error) { setStatus(data); setAuthed(true); setError(null); }
@@ -137,11 +162,35 @@ export default function AdminPage() {
             <div style={{ fontSize: "8px", color: C.sub, letterSpacing: "0.2em", marginBottom: "3px" }}>// ADMIN · CRAWL MANAGEMENT</div>
             <div style={{ fontSize: "20px", fontWeight: "bold", color: C.mint }}>크롤링 관리</div>
           </div>
-          <Link href="/" style={{ position: "absolute", right: 0, top: "50%", transform: "translateY(-50%)", fontSize: "9px", color: C.sub, textDecoration: "none", border: "1px solid " + C.mintBd, padding: "5px 10px" }}>← 메인</Link>
+          <div style={{ position: "absolute", right: 0, top: "50%", transform: "translateY(-50%)", display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "6px" }}>
+            <MyPage user={user} ready={authReady} enabled={authEnabled} accent={C.mint} />
+            <Link href="/" style={{ fontSize: "9px", color: C.sub, textDecoration: "none", border: "1px solid " + C.mintBd, padding: "5px 10px" }}>← 메인</Link>
+          </div>
         </div>
 
         {/* 인증 */}
-        {!authed ? (
+        {!authed && (access === "checking" || access === "admin") ? (
+          <div style={{ textAlign: "center", padding: "48px 20px", fontSize: "11px", color: C.sub, letterSpacing: "0.1em" }}>
+            {access === "admin" ? "관리자 확인됨 · 불러오는 중..." : "권한 확인 중..."}
+            {error && <div style={{ fontSize: "10px", color: "#ff6666", marginTop: "10px" }}>!! {error}</div>}
+          </div>
+        ) : !authed ? (
+          <div>
+          <div style={{ background: C.bg2, border: "1px solid rgba(255,138,61,0.4)", padding: "20px", clipPath: CP16, marginBottom: "10px" }}>
+            <div style={{ fontSize: "9px", color: "#FF8A3D", letterSpacing: "0.15em", marginBottom: "8px" }}>// ACCESS RESTRICTED</div>
+            <div style={{ fontSize: "14px", fontWeight: "bold", color: C.text, marginBottom: "8px" }}>관리자만 들어올 수 있는 페이지예요</div>
+            <div style={{ fontSize: "10px", color: C.sub, lineHeight: 1.8 }}>
+              {user
+                ? "지금 로그인한 계정은 관리자가 아니에요."
+                : "관리자 계정으로 로그인하면 바로 열려요. 오른쪽 위 MY 버튼에서 로그인할 수 있어요."}
+            </div>
+            <Link href="/" style={{ display: "inline-block", marginTop: "12px", fontSize: "10px", color: C.mint, textDecoration: "none" }}>← 메인으로 돌아가기</Link>
+          </div>
+          <button onClick={() => setShowSecret(v => !v)}
+            style={{ background: "transparent", border: "none", color: C.sub, fontSize: "9px", cursor: "pointer", fontFamily: "monospace", padding: "4px 0", marginBottom: "8px" }}>
+            {showSecret ? "▲" : "▼"} CRAWL_SECRET으로 들어가기 (로그인을 쓸 수 없을 때)
+          </button>
+          {showSecret && (
           <div style={{ background: C.bg2, border: "1px solid " + C.mintBd, padding: "20px", clipPath: CP16 }}>
             <div style={{ fontSize: "9px", color: C.sub, letterSpacing: "0.15em", marginBottom: "10px" }}>// CRAWL_SECRET 입력</div>
             <input type="password" value={secret}
@@ -155,6 +204,8 @@ export default function AdminPage() {
               style={{ width: "100%", padding: "10px", border: "1px solid " + C.mint + "88", background: C.mint + "18", color: C.mint, fontSize: "10px", fontWeight: "bold", cursor: "pointer", fontFamily: "monospace", letterSpacing: "0.1em", clipPath: CP8 }}>
               [ 인증 ]
             </button>
+          </div>
+          )}
           </div>
         ) : (
           <div>

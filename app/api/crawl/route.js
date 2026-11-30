@@ -1,4 +1,6 @@
 import { supabase } from "@/lib/supabase";
+import { getRequestUser } from "@/lib/authUser";
+import { isAdmin } from "@/lib/admin";
 
 const SCRAPER_BASE = "https://api.scraperapi.com";
 const FACTORY_KEYWORDS = ["공장", "AIC", "컨베이어", "생산라인", "설비", "자동화"];
@@ -199,6 +201,17 @@ async function processQueue(limit = 3) {
   return { processed };
 }
 
+// ── 인증: CRAWL_SECRET 또는 관리자 계정 로그인 ─────────────
+// - CRAWL_SECRET이 설정돼 있지 않으면 비밀값 방식은 막음
+//   (예전 코드는 환경 변수가 없을 때 "Bearer undefined"를 보내면 통과되는 구멍이 있었음)
+async function isAuthorized(req, bodySecret) {
+  const secret = process.env.CRAWL_SECRET;
+  const header = req.headers.get("authorization") || "";
+  if (secret && (header === `Bearer ${secret}` || bodySecret === secret)) return true;
+  const me = await getRequestUser(req); // 관리자 페이지는 로그인 토큰을 보냄
+  return isAdmin(me);
+}
+
 // ── API 핸들러 ────────────────────────────────────────────
 
 export async function POST(req) {
@@ -206,11 +219,8 @@ export async function POST(req) {
   let body = {};
   try { body = await req.json(); } catch (_) {}
 
-  // 헤더 또는 body._secret 둘 다 지원
-  const authHeader = req.headers.get("authorization") || "";
-  const authBody = body._secret ? `Bearer ${body._secret}` : "";
-  const auth = authHeader || authBody;
-  if (auth !== `Bearer ${process.env.CRAWL_SECRET}`) {
+  // 헤더·body._secret의 CRAWL_SECRET, 또는 관리자 로그인 토큰
+  if (!(await isAuthorized(req, body._secret))) {
     return Response.json({ error: "Unauthorized" }, { status: 401 });
   }
 
@@ -298,9 +308,8 @@ export async function POST(req) {
 
 // GET: 상태 조회
 export async function GET(req) {
-  // GET은 헤더 인증만 지원
-  const authorization = req.headers.get("authorization") || "";
-  if (authorization !== `Bearer ${process.env.CRAWL_SECRET}`) {
+  // GET은 헤더 인증만 지원 (CRAWL_SECRET 또는 관리자 로그인 토큰)
+  if (!(await isAuthorized(req, null))) {
     return Response.json({ error: "Unauthorized" }, { status: 401 });
   }
 

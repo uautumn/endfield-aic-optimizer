@@ -40,6 +40,32 @@ function Field({ label, children }) {
 
 function GuideCard({ guide, onEdit, onDelete }) {
   const [open, setOpen] = useState(false);
+  // 익명 글: 수정·삭제 전에 글 비밀번호 확인
+  const [pwMode, setPwMode] = useState(null); // null | "edit" | "delete"
+  const [pw, setPw] = useState("");
+  const [pwError, setPwError] = useState(null);
+  const [pwBusy, setPwBusy] = useState(false);
+
+  const closePw = () => { setPwMode(null); setPw(""); setPwError(null); };
+  const confirmPw = async () => {
+    if (!pw) { setPwError("글 비밀번호를 입력해 주세요."); return; }
+    setPwBusy(true); setPwError(null);
+    try {
+      const res = await fetch("/api/guides/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...(await authHeader()) },
+        body: JSON.stringify({ id: guide.id, password: pw }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "확인하지 못했어요.");
+      const mode = pwMode, password = pw;
+      closePw();
+      if (mode === "edit") onEdit && onEdit(guide, password);
+      else if (window.confirm("정말 삭제할까요?")) onDelete && onDelete(guide.id, password);
+    } catch (e) { setPwError(e.message); }
+    setPwBusy(false);
+  };
+  const btn = (color, border) => ({ fontSize: "9px", padding: "3px 8px", border: "1px solid " + border, background: "transparent", color, cursor: "pointer", fontFamily: "monospace" });
   const regionColor = guide.region === "4번 협곡" ? "#FF6B00" : guide.region === "무릉" ? "#1ec8a0" : "#94A3B8";
   return (
     <div style={{ background: C.bg2, border: "1px solid " + C.mintBd, clipPath: CP8, overflow: "hidden" }}>
@@ -59,13 +85,35 @@ function GuideCard({ guide, onEdit, onDelete }) {
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: "4px", flexShrink: 0 }}>
           <span onClick={() => setOpen(!open)} style={{ fontSize: "10px", color: C.sub, cursor: "pointer", padding: "0 4px" }}>{open ? "▲" : "▼"}</span>
-          {/* 다른 사람이 로그인해서 쓴 공략은 수정·삭제 버튼을 숨김 (서버에서도 막음) */}
-          {guide.can_edit !== false && (<>
-            <button onClick={() => onEdit && onEdit(guide)} style={{ fontSize: "9px", padding: "3px 8px", border: "1px solid " + C.mintBd, background: "transparent", color: C.mint, cursor: "pointer", fontFamily: "monospace" }}>수정</button>
-            <button onClick={() => { if(window.confirm("정말 삭제할까요?")) onDelete && onDelete(guide.id); }} style={{ fontSize: "9px", padding: "3px 8px", border: "1px solid #ff444444", background: "transparent", color: "#ff6666", cursor: "pointer", fontFamily: "monospace" }}>삭제</button>
-          </>)}
+          {/* 권한에 따라: 바로 수정 / 글 비밀번호 확인 후 수정 / 잠김 (서버에서도 똑같이 막음) */}
+          {guide.can_edit ? (<>
+            <button onClick={() => onEdit && onEdit(guide)} style={btn(C.mint, C.mintBd)}>수정</button>
+            <button onClick={() => { if(window.confirm("정말 삭제할까요?")) onDelete && onDelete(guide.id); }} style={btn("#ff6666", "#ff444444")}>삭제</button>
+          </>) : guide.needs_password ? (<>
+            <button onClick={() => { setPwMode("edit"); setPwError(null); }} style={btn(C.mint, C.mintBd)}>수정</button>
+            <button onClick={() => { setPwMode("delete"); setPwError(null); }} style={btn("#ff6666", "#ff444444")}>삭제</button>
+          </>) : guide.is_anonymous ? (
+            <span title="작성자를 확인할 수 없는 예전 글이라 관리자만 수정·삭제할 수 있어요" style={{ fontSize: "10px", color: C.sub, padding: "0 4px" }}>🔒</span>
+          ) : null}
         </div>
       </div>
+      {/* 익명 글 비밀번호 입력 */}
+      {pwMode && (
+        <div style={{ padding: "10px 14px", borderTop: "1px solid " + C.dim, background: "rgba(30,200,160,0.04)" }}>
+          <div style={{ fontSize: "9px", color: C.sub, marginBottom: "6px" }}>
+            // {pwMode === "edit" ? "수정" : "삭제"}하려면 글을 쓸 때 정한 비밀번호를 입력해 주세요
+          </div>
+          <div style={{ display: "flex", gap: "6px" }}>
+            <input type="password" autoFocus value={pw} onChange={e => setPw(e.target.value)}
+              onKeyDown={e => { if (e.key === "Enter") confirmPw(); if (e.key === "Escape") closePw(); }}
+              placeholder="글 비밀번호" aria-label="글 비밀번호"
+              style={{ ...inputStyle, padding: "7px 10px", fontSize: "11px" }} />
+            <button onClick={confirmPw} disabled={pwBusy} style={{ ...btn(C.mint, C.mint + "88"), padding: "0 12px", whiteSpace: "nowrap" }}>{pwBusy ? "확인 중" : "확인"}</button>
+            <button onClick={closePw} style={{ ...btn(C.sub, C.mintBd), padding: "0 10px", whiteSpace: "nowrap" }}>취소</button>
+          </div>
+          {pwError && <div style={{ fontSize: "10px", color: "#ff6666", marginTop: "6px" }}>{pwError}</div>}
+        </div>
+      )}
       {/* 본문 */}
       {open && (
         <div style={{ borderTop: "1px solid " + C.dim }}>
@@ -116,6 +164,9 @@ export default function GuidesPage() {
   const [editId, setEditId] = useState(null); // 수정 중인 공략 id
   const { user, ready: authReady, enabled: authEnabled } = useSession();
   const [mineOnly, setMineOnly] = useState(false); // "내 공략"만 보기 (로그인 시)
+  const [isAdmin, setIsAdmin] = useState(false);    // 관리자면 모든 글 수정·삭제 가능
+  const [newPassword, setNewPassword] = useState(""); // 익명으로 새 글 쓸 때 정하는 글 비밀번호
+  const [editPassword, setEditPassword] = useState(null); // 익명 글 수정 중이면 확인된 비밀번호
 
   const fetchGuides = async (region, onlyMine = mineOnly) => {
     setLoading(true);
@@ -128,6 +179,7 @@ export default function GuidesPage() {
       const res = await fetch(`/api/guides${params}`, { headers: await authHeader() });
       const data = await res.json();
       setGuides(data.guides || []);
+      setIsAdmin(!!data.viewer?.is_admin);
     } catch (e) { console.error(e); }
     setLoading(false);
   };
@@ -159,6 +211,9 @@ export default function GuidesPage() {
     if (form.content.trim().length < 20) {
       setError("공략 내용을 20자 이상 작성해주세요."); return;
     }
+    if (!editId && !user && newPassword.length < 4) {
+      setError("로그인하지 않고 쓰는 글은 수정·삭제용 글 비밀번호(4자 이상)가 필요해요."); return;
+    }
     setSubmitting(true); setError(null);
     if (image) setAnalyzing(true);
     try {
@@ -166,8 +221,8 @@ export default function GuidesPage() {
         method: editId ? "PUT" : "POST",
         headers: { "Content-Type": "application/json", ...(await authHeader()) },
         body: JSON.stringify(editId
-          ? { id: editId, title: form.title, region: form.region, content: form.content, author: form.author, sourceUrl: form.sourceUrl || null }
-          : { ...form, imageData: image?.data || null, imageType: image?.type || null, sourceUrl: form.sourceUrl || null }
+          ? { id: editId, title: form.title, region: form.region, content: form.content, author: form.author, sourceUrl: form.sourceUrl || null, password: editPassword || undefined }
+          : { ...form, imageData: image?.data || null, imageType: image?.type || null, sourceUrl: form.sourceUrl || null, password: user ? undefined : newPassword }
         ),
       });
       const data = await res.json();
@@ -176,6 +231,8 @@ export default function GuidesPage() {
       setForm({ title: "", region: "공통", author: "", content: "", sourceUrl: "" });
       setImage(null);
       setEditId(null);
+      setEditPassword(null);
+      setNewPassword("");
       setTimeout(() => { setSuccess(false); setTab("list"); fetchGuides(filterRegion, mineOnly); }, 1500);
     } catch (e) {
       setError(e.message);
@@ -224,9 +281,15 @@ export default function GuidesPage() {
                   {r}
                 </button>
               ))}
+              {isAdmin && (
+                <span title="관리자 계정이라 모든 공략을 수정·삭제할 수 있어요"
+                  style={{ alignSelf: "center", marginLeft: user ? "auto" : 0, fontSize: "9px", padding: "3px 8px", border: "1px solid rgba(255,107,0,0.5)", color: "#FF8A3D", letterSpacing: "0.1em" }}>
+                  ADMIN
+                </span>
+              )}
               {user && (
                 <button onClick={() => setMineOnly(v => !v)}
-                  style={{ marginLeft: "auto", padding: "4px 12px", border: "1px solid " + (mineOnly ? "rgba(232,216,0,0.6)" : "rgba(232,216,0,0.25)"), background: mineOnly ? "rgba(232,216,0,0.12)" : "transparent", color: mineOnly ? "#E8D800" : "rgba(232,216,0,0.6)", fontSize: "10px", cursor: "pointer", fontFamily: "monospace", clipPath: CP8 }}>
+                  style={{ marginLeft: isAdmin ? 0 : "auto", padding: "4px 12px", border: "1px solid " + (mineOnly ? "rgba(232,216,0,0.6)" : "rgba(232,216,0,0.25)"), background: mineOnly ? "rgba(232,216,0,0.12)" : "transparent", color: mineOnly ? "#E8D800" : "rgba(232,216,0,0.6)", fontSize: "10px", cursor: "pointer", fontFamily: "monospace", clipPath: CP8 }}>
                   {mineOnly ? "✓ 내 공략" : "내 공략"}
                 </button>
               )}
@@ -243,14 +306,18 @@ export default function GuidesPage() {
               <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
                 {guides.map(g => (
                   <GuideCard key={g.id} guide={g}
-                    onEdit={(g) => { setForm({ title:g.title, region:g.region, author:g.author, content:g.content, sourceUrl:g.source_url||"" }); setEditId(g.id); setTab("submit"); }}
-                    onDelete={async (id) => {
-                      const res = await fetch(`/api/guides?id=${id}`, { method: "DELETE", headers: await authHeader() });
+                    onEdit={(g, password) => { setForm({ title:g.title, region:g.region, author:g.author, content:g.content, sourceUrl:g.source_url||"" }); setEditId(g.id); setEditPassword(password || null); setTab("submit"); }}
+                    onDelete={async (id, password) => {
+                      const res = await fetch(`/api/guides?id=${id}`, {
+                        method: "DELETE",
+                        headers: { "Content-Type": "application/json", ...(await authHeader()) },
+                        body: JSON.stringify({ password: password || undefined }),
+                      });
                       if (!res.ok) {
                         const data = await res.json().catch(() => ({}));
                         window.alert(data.error || "삭제하지 못했어요.");
                       }
-                      fetchGuides(filterRegion);
+                      fetchGuides(filterRegion, mineOnly);
                     }}
                   />
                 ))}
@@ -288,6 +355,23 @@ export default function GuidesPage() {
                 placeholder="익명으로 남겨도 돼요"
                 style={inputStyle} />
             </Field>
+
+            {/* 작성자 확인 방법: 로그인 계정 또는 글 비밀번호 */}
+            {!editId && (user ? (
+              <div style={{ margin: "-4px 0 14px", fontSize: "9px", color: "rgba(232,216,0,0.75)", lineHeight: 1.7 }}>
+                ✦ 로그인한 계정으로 작성돼요. 수정·삭제는 이 계정으로만 할 수 있어요.
+              </div>
+            ) : (
+              <Field label="글 비밀번호 * (수정·삭제할 때 필요)">
+                <input type="password" value={newPassword} onChange={e => setNewPassword(e.target.value)}
+                  placeholder="4자 이상 — 잊어버리면 수정·삭제할 수 없어요"
+                  autoComplete="new-password" maxLength={64}
+                  style={inputStyle} />
+                <div style={{ fontSize: "9px", color: C.sub, marginTop: "5px", lineHeight: 1.7 }}>
+                  로그인하면 비밀번호 없이 내 계정으로 관리할 수 있어요.
+                </div>
+              </Field>
+            ))}
 
             <Field label="공략 출처 URL (선택)">
               <div style={{ position: "relative" }}>
@@ -337,8 +421,8 @@ export default function GuidesPage() {
 
             {editId && (
               <div style={{ padding: "8px 14px", background: "rgba(232,216,0,0.08)", borderLeft: "2px solid rgba(232,216,0,0.4)", fontSize: "10px", color: "rgba(232,216,0,0.8)", marginBottom: "10px", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                <span>✏️ 공략 수정 중...</span>
-                <button onClick={() => { setEditId(null); setForm({ title:"", region:"공통", author:"", content:"", sourceUrl:"" }); }}
+                <span>✏️ 공략 수정 중...{editPassword ? " (글 비밀번호 확인됨)" : ""}</span>
+                <button onClick={() => { setEditId(null); setEditPassword(null); setForm({ title:"", region:"공통", author:"", content:"", sourceUrl:"" }); }}
                   style={{ fontSize: "9px", border: "1px solid rgba(232,216,0,0.3)", background: "transparent", color: "rgba(232,216,0,0.7)", cursor: "pointer", padding: "2px 8px", fontFamily: "monospace" }}>취소</button>
               </div>
             )}
