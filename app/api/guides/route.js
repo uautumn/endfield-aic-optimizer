@@ -33,7 +33,6 @@ export async function POST(req) {
     }
 
     let imageUrl = null;
-    let imageAnalysis = "";
     let urlContent = "";
 
     // 0. 출처 URL이 있으면 본문을 읽어 옴 → 게시글에는 안 보이고 source_text 컬럼에만 저장, AI 분석·검색에서 참고
@@ -46,40 +45,9 @@ export async function POST(req) {
       }
     }
 
-    // 1. 이미지가 있으면 Claude Vision으로 분석
+    // 1. 이미지가 있으면 Supabase Storage에 저장만 함
+    //    (등록할 때 AI로 분석하지 않음 — 공장 분석 때 이 이미지를 AI가 직접 참고)
     if (imageData && imageType) {
-      const visionRes = await fetch("https://api.anthropic.com/v1/messages", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-api-key": process.env.ANTHROPIC_API_KEY,
-          "anthropic-version": "2023-06-01",
-        },
-        body: JSON.stringify({
-          model: "claude-haiku-4-5",
-          max_tokens: 1024,
-          messages: [{
-            role: "user",
-            content: [
-              {
-                type: "image",
-                source: { type: "base64", media_type: imageType, data: imageData }
-              },
-              {
-                type: "text",
-                text: "이 엔드필드 공장 배치 이미지를 분석해서 한국어로 설명해줘. 설비 배치, 컨베이어 연결, 생산 라인 구성을 구체적으로 설명해줘. 400자 이내로."
-              }
-            ]
-          }]
-        })
-      });
-
-      const visionData = await visionRes.json();
-      if (visionRes.ok) {
-        imageAnalysis = visionData.content?.find(b => b.type === "text")?.text || "";
-      }
-
-      // 2. Supabase Storage에 이미지 저장
       const fileName = `guides/${Date.now()}.${imageType.split("/")[1]}`;
       const imageBuffer = Buffer.from(imageData, "base64");
 
@@ -95,8 +63,8 @@ export async function POST(req) {
       }
     }
 
-    // 3. 임베딩 생성 (텍스트 + 이미지 분석 합쳐서)
-    const embedInput = `${title}\n${content}${imageAnalysis ? "\n[이미지 분석]\n" + imageAnalysis : ""}${urlContent ? "\n[출처 링크 내용]\n" + urlContent : ""}`;
+    // 2. 임베딩 생성 (작성자가 쓴 글 + 출처 링크 내용)
+    const embedInput = `${title}\n${content}${urlContent ? "\n[출처 링크 내용]\n" + urlContent : ""}`;
 
     const embedRes = await fetch("https://api.openai.com/v1/embeddings", {
       method: "POST",
@@ -118,7 +86,7 @@ export async function POST(req) {
     const row = {
       title,
       region: region || "공통",
-      content: content + (imageAnalysis ? "\n\n[AI 이미지 분석]\n" + imageAnalysis : ""),
+      content, // 작성자가 쓴 내용만 저장
       source_url: sourceUrl || null,
       author: author || "익명",
       image_url: imageUrl,

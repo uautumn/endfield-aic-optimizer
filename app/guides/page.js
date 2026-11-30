@@ -208,7 +208,6 @@ export default function GuidesPage() {
   const [success, setSuccess] = useState(false);
   const [urlNote, setUrlNote] = useState(null); // { ok, text } 출처 링크 읽기 결과
   const [error, setError] = useState(null);
-  const [analyzing, setAnalyzing] = useState(false);
   const fileRef = useRef();
 
   const [form, setForm] = useState({ title: "", region: "공통", author: "", content: "", sourceUrl: "" });
@@ -267,7 +266,6 @@ export default function GuidesPage() {
       setError("로그인하지 않고 쓰는 글은 수정·삭제용 글 비밀번호(4자 이상)가 필요해요."); return;
     }
     setSubmitting(true); setError(null);
-    if (image) setAnalyzing(true);
     try {
       const res = await fetch("/api/guides", {
         method: editId ? "PUT" : "POST",
@@ -280,7 +278,7 @@ export default function GuidesPage() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "등록 실패");
       setSuccess(true);
-      setUrlNote(data.url_note ? { ok: false, text: data.url_note } : data.url_read ? { ok: true, text: "출처 링크 내용도 읽어서 AI 분석에 반영했어요." } : null);
+      setUrlNote(data.url_note ? { ok: false, text: data.url_note } : data.url_read ? { ok: true, text: "출처 링크 내용도 읽어 뒀어요. 공장 분석 때 AI가 참고해요." } : null);
       setForm({ title: "", region: "공통", author: "", content: "", sourceUrl: "" });
       setImage(null);
       setEditId(null);
@@ -291,7 +289,6 @@ export default function GuidesPage() {
       setError(e.message);
     }
     setSubmitting(false);
-    setAnalyzing(false);
   };
 
   return (
@@ -467,7 +464,7 @@ export default function GuidesPage() {
 
             <Field label={`공략 내용 * (${form.content.length}자)`}>
               <textarea value={form.content} onChange={e => setForm(p => ({ ...p, content: e.target.value }))}
-                placeholder={"공장 배치, 컨베이어 연결법, 전력 효율 팁 등 알고 있는 공략을 자유롭게 작성해주세요.\n\n이미지만 있어도 AI가 분석해드려요!"}
+                placeholder={"공장 배치, 컨베이어 연결법, 전력 효율 팁 등 알고 있는 공략을 자유롭게 작성해주세요."}
                 rows={8}
                 style={{ ...inputStyle, resize: "vertical", minHeight: "160px" }} />
             </Field>
@@ -487,21 +484,14 @@ export default function GuidesPage() {
 
             {success && (
               <div style={{ padding: "10px 14px", background: "rgba(78,203,128,0.1)", borderLeft: "2px solid #4ecb80", fontSize: "11px", color: "#4ecb80", marginBottom: "12px" }}>
-                ✓ 공략이 등록됐어요! {image ? "이미지도 AI가 분석했어요 ✦" : "AI 분석에 반영될 거예요 ✦"}
+                ✓ 공략이 등록됐어요! 공장 분석 때 AI가 참고할 거예요 ✦
                 {urlNote && <div style={{ marginTop: "4px", fontSize: "10px", color: urlNote.ok ? "#4ecb80" : "#FF8A3D" }}>{urlNote.ok ? "✓ " : "!! "}{urlNote.text}</div>}
-              </div>
-            )}
-
-            {/* 분석 중 표시 */}
-            {analyzing && (
-              <div style={{ padding: "10px 14px", background: C.bg2, borderLeft: "2px solid " + C.mint, fontSize: "10px", color: C.mint, marginBottom: "12px", letterSpacing: "0.08em" }}>
-                ⚙ 이미지 AI 분석 중... 잠시만요
               </div>
             )}
 
             <button onClick={handleSubmit} disabled={submitting}
               style={{ width: "100%", padding: "13px", border: "1px solid " + (submitting ? C.mintBd : C.mint + "99"), background: submitting ? "transparent" : "linear-gradient(135deg," + C.mint + "20," + C.mint + "08)", color: submitting ? C.dim : C.mint, fontSize: "11px", fontWeight: "bold", cursor: submitting ? "not-allowed" : "pointer", fontFamily: "monospace", letterSpacing: "0.15em", clipPath: CP16 }}>
-              {submitting ? (analyzing ? "[ AI 이미지 분석 중... ]" : !editId && form.sourceUrl ? "[ 링크 읽는 중... ]" : editId ? "[ 수정 중... ]" : "[ 등록 중... ]") : editId ? "[ 공략 수정하기 ]" : "[ 공략 등록하기 ]"}
+              {submitting ? (!editId && form.sourceUrl ? "[ 링크 읽는 중... ]" : editId ? "[ 수정 중... ]" : "[ 등록 중... ]") : editId ? "[ 공략 수정하기 ]" : "[ 공략 등록하기 ]"}
             </button>
 
             <div style={{ marginTop: "12px", padding: "10px 14px", background: C.bg2, border: "1px solid " + C.line, fontSize: "9px", color: C.sub, lineHeight: "1.7" }}>
