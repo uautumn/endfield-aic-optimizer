@@ -433,7 +433,7 @@ export default function GuidesPage() {
                   style={inputStyle} />
                 {form.sourceUrl && (
                   <div style={{ fontSize: "9px", color: "#1ec8a0", marginTop: "4px", letterSpacing: "0.05em" }}>
-                    ✦ 등록 시 URL 내용을 자동으로 스크래핑해서 AI 학습에 활용해요
+                    ✦ 링크 내용은 게시글에 보이지 않고, AI가 공장 분석할 때만 참고해요
                   </div>
                 )}
               </div>

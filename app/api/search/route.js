@@ -1,4 +1,5 @@
 import { supabase } from "@/lib/supabase";
+import { attachSourceText } from "@/lib/guideSources";
 
 // 벡터 유사도 검색
 export async function POST(req) {
@@ -36,7 +37,9 @@ export async function POST(req) {
     if (error) throw new Error(error.message);
 
     // search_guides가 행 전체를 돌려주더라도 민감한 값은 브라우저로 내보내지 않음
-    const results = (data || []).map(({ user_id, edit_password_hash, embedding, ...safe }) => safe);
+    // + 출처 링크 본문(source_text)을 붙여서 공장 분석 AI가 참고할 수 있게 함
+    const results = (await attachSourceText(data || []))
+      .map(({ user_id, edit_password_hash, author_ip_hash, embedding, ...safe }) => safe);
     return Response.json({ results });
   } catch (e) {
     return Response.json({ error: e.message }, { status: 500 });

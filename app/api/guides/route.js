@@ -6,7 +6,7 @@ import { hashPassword, validatePassword } from "@/lib/guidePassword";
 import { isMissingColumn, selectWithFallback, withPermissions, checkEditPermission } from "@/lib/guidePermissions";
 import { ipHash } from "@/lib/clientIp";
 import { findActiveBan, banResponse } from "@/lib/bans";
-import { scrapeUrl, stripUrlSection, URL_SECTION } from "@/lib/scrapeUrl";
+import { scrapeUrl } from "@/lib/scrapeUrl";
 
 // 권한 규칙은 lib/guidePermissions.js 참고
 //   로그인해서 쓴 글 → 계정 주인·관리자 / 익명 글 → 글 비밀번호·관리자 / 옛 익명 글 → 관리자만
@@ -35,7 +35,7 @@ export async function POST(req) {
     let imageAnalysis = "";
     let urlContent = "";
 
-    // 0. 출처 URL이 있으면 본문을 읽어 와서 공략 내용·임베딩에 같이 넣음 (AI가 참고하도록)
+    // 0. 출처 URL이 있으면 본문을 읽어 옴 → 게시글에는 안 보이고 source_text 컬럼에만 저장, AI 분석·검색에서 참고
     let urlNote = null;
     if (sourceUrl && sourceUrl.trim()) {
       try {
@@ -95,7 +95,7 @@ export async function POST(req) {
     }
 
     // 3. 임베딩 생성 (텍스트 + 이미지 분석 합쳐서)
-    const embedInput = `${title}\n${content}${urlContent ? "\n[URL 내용]\n" + urlContent : ""}${imageAnalysis ? "\n[이미지 분석]\n" + imageAnalysis : ""}`;
+    const embedInput = `${title}\n${content}${imageAnalysis ? "\n[이미지 분석]\n" + imageAnalysis : ""}${urlContent ? "\n[출처 링크 내용]\n" + urlContent : ""}`;
 
     const embedRes = await fetch("https://api.openai.com/v1/embeddings", {
       method: "POST",
@@ -117,7 +117,7 @@ export async function POST(req) {
     const row = {
       title,
       region: region || "공통",
-      content: content + (urlContent ? `\n\n${URL_SECTION}\n` + urlContent : "") + (imageAnalysis ? "\n\n[AI 이미지 분석]\n" + imageAnalysis : ""),
+      content: content + (imageAnalysis ? "\n\n[AI 이미지 분석]\n" + imageAnalysis : ""),
       source_url: sourceUrl || null,
       author: author || "익명",
       image_url: imageUrl,
@@ -129,18 +129,31 @@ export async function POST(req) {
       : { user_id: null, edit_password_hash: await hashPassword(password) };
     const authorIp = me ? {} : { author_ip_hash: myIp };
 
+    const sourceText = urlContent ? { source_text: urlContent } : {};
+
     // SQL을 아직 실행 안 해서 컬럼이 없으면 있는 컬럼까지만 저장
-    const attempts = [{ ...row, ...owner, ...authorIp }, { ...row, ...owner }, { ...row, user_id: owner.user_id }, row];
-    let data, error;
+    const attempts = [
+      { ...row, ...owner, ...authorIp, ...sourceText },
+      { ...row, ...owner, ...authorIp },
+      { ...row, ...owner },
+      { ...row, user_id: owner.user_id },
+      row,
+    ];
+    let data, error, used;
     for (const r of attempts) {
       ({ data, error } = await supabase.from("guides").insert(r).select("*").single());
+      used = r;
       if (!isMissingColumn(error)) break;
     }
 
     if (error) throw new Error(error.message);
+    if (urlContent && !("source_text" in used)) {
+      urlNote = "링크 내용은 읽었지만 저장할 칸이 없어요. Supabase에서 guides-source-text.sql을 실행해 주세요.";
+    }
 
-    const { embedding: _omit, ...saved } = data; // 큰 임베딩 배열은 응답에서 제외
-    return Response.json({ success: true, guide: withPermissions(saved, me), url_read: !!urlContent, url_note: urlNote });
+    // 큰 임베딩 배열과 링크 본문은 응답에서 제외
+    const { embedding: _omit, source_text: _src, ...saved } = data;
+    return Response.json({ success: true, guide: withPermissions(saved, me), url_read: !!urlContent && !urlNote, url_note: urlNote });
   } catch (e) {
     return Response.json({ error: e.message }, { status: 500 });
   }
@@ -185,8 +198,7 @@ export async function GET(req) {
 // 공략글 수정
 export async function PUT(req) {
   try {
-    const { id, title, region, author, sourceUrl, password, content: rawContent } = await req.json();
-    let content = rawContent;
+    const { id, title, region, content, author, sourceUrl, password } = await req.json();
     if (!id || !title || !content) {
       return Response.json({ error: "id, 제목, 내용은 필수예요." }, { status: 400 });
     }
@@ -201,16 +213,21 @@ export async function PUT(req) {
       if (banned) return banned;
     }
 
-    // 출처 URL이 바뀌었으면 예전 링크 내용을 떼고 새 링크를 다시 읽음
+    // 출처 URL이 바뀌었으면 새 링크를 다시 읽음 (지웠거나 못 읽으면 예전 링크 내용도 비움)
     const newUrl = (sourceUrl || "").trim();
     let urlRead = false, urlNote = null;
-    const { data: prev } = await supabase.from("guides").select("source_url").eq("id", id).maybeSingle();
-    if ((prev?.source_url || "") !== newUrl) {
-      content = stripUrlSection(content);
+    let prev = (await supabase.from("guides").select("source_url, source_text").eq("id", id).maybeSingle()).data;
+    const hasSourceCol = !!prev;
+    if (!prev) prev = (await supabase.from("guides").select("source_url").eq("id", id).maybeSingle()).data;
+    let sourceText = prev?.source_text || "";
+    const urlChanged = (prev?.source_url || "") !== newUrl;
+    if (urlChanged) {
+      sourceText = "";
       if (newUrl) {
         try {
-          content += `\n\n${URL_SECTION}\n` + await scrapeUrl(newUrl);
-          urlRead = true;
+          sourceText = await scrapeUrl(newUrl);
+          urlRead = hasSourceCol;
+          if (!hasSourceCol) urlNote = "링크 내용은 읽었지만 저장할 칸이 없어요. Supabase에서 guides-source-text.sql을 실행해 주세요.";
         } catch (e) {
           urlNote = `링크 내용을 읽지 못했어요: ${e.message}`;
         }
@@ -226,16 +243,18 @@ export async function PUT(req) {
       },
       body: JSON.stringify({
         model: "text-embedding-3-small",
-        input: `${title}\n${content}`,
+        input: `${title}\n${content}${sourceText ? "\n[출처 링크 내용]\n" + sourceText : ""}`,
       }),
     });
     const embedData = await embedRes.json();
     if (!embedRes.ok) throw new Error(embedData.error?.message || "임베딩 실패");
     const embedding = embedData.data[0].embedding;
 
+    const patch = { title, region: region || "공통", content, author: author || "익명", embedding, source_url: newUrl || null };
+    if (urlChanged && hasSourceCol) patch.source_text = sourceText || null;
     const { data, error } = await supabase
       .from("guides")
-      .update({ title, region: region || "공통", content, author: author || "익명", embedding, source_url: newUrl || null })
+      .update(patch)
       .eq("id", id)
       .select("id, title, region, author, created_at")
       .single();

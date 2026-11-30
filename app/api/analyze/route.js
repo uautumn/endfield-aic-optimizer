@@ -1,4 +1,5 @@
 import { FACTORY_SYSTEM_PROMPT } from "../factory-prompt.js";
+import { guideForPrompt } from "@/lib/guideSources";
 
 // RAG + 웹 검색 버전
 export async function POST(req) {
@@ -25,7 +26,7 @@ export async function POST(req) {
           guideContext =
             "\n\n--- 관련 커뮤니티 공략 (참고용) ---\n" +
             searchData.results
-              .map((g, i) => `[공략 ${i + 1}] ${g.title} (${g.region})\n${g.content}`)
+              .map((g, i) => `[공략 ${i + 1}] ${g.title} (${g.region})\n${guideForPrompt(g)}`)
               .join("\n\n") +
             "\n--- 공략 끝 ---\n";
           guideImages = searchData.results
