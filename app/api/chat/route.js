@@ -1,5 +1,5 @@
 import { supabase } from "@/lib/supabase";
-import { attachSourceText, guideForPrompt } from "@/lib/guideSources";
+import { attachGuideExtras, guideForPrompt } from "@/lib/guideSources";
 
 // 웹 검색을 여러 번 해도 함수가 중간에 끊기지 않도록 최대 실행 시간 60초
 export const maxDuration = 60;
@@ -294,7 +294,7 @@ async function searchGuides(query) {
       match_count: 3,
     });
     if (!data?.length) return "";
-    const withLinks = await attachSourceText(data);
+    const withLinks = await attachGuideExtras(data);
     return "\n\n[공략 DB 참고]\n" + withLinks.map(g => guideForPrompt(g, 1200)).join("\n---\n");
   } catch (e) {
     return "";

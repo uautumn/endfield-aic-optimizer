@@ -1,5 +1,5 @@
 import { supabase } from "@/lib/supabase";
-import { attachSourceText } from "@/lib/guideSources";
+import { attachGuideExtras } from "@/lib/guideSources";
 
 // 벡터 유사도 검색
 export async function POST(req) {
@@ -37,8 +37,8 @@ export async function POST(req) {
     if (error) throw new Error(error.message);
 
     // search_guides가 행 전체를 돌려주더라도 민감한 값은 브라우저로 내보내지 않음
-    // + 출처 링크 본문(source_text)을 붙여서 공장 분석 AI가 참고할 수 있게 함
-    const results = (await attachSourceText(data || []))
+    // + 이미지·출처 URL·출처 링크 본문을 채워서 공장 분석에서 이미지 표시와 링크 참고가 되게 함
+    const results = (await attachGuideExtras(data || []))
       .map(({ user_id, edit_password_hash, author_ip_hash, embedding, ...safe }) => safe);
     return Response.json({ results });
   } catch (e) {
