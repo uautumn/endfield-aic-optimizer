@@ -106,7 +106,7 @@ const THEME = {
     dim:      "#475569",
     dark:     "#1a1008",
     label:    "4번 협곡",
-    sub_en:   "VALLEY NO.4",
+    sub_en:   "VALLEY IV",
     icon:     "⚡",
   },
   "무릉": {
@@ -124,7 +124,7 @@ const THEME = {
     dim:      "#1a3830",
     dark:     "#020608",
     label:    "무릉",
-    sub_en:   "WULONG REGION",
+    sub_en:   "WULING",
     icon:     "🌊",
   }
 };
