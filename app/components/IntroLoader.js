@@ -185,7 +185,7 @@ export default function IntroLoader() {
       <div className="intro__center">
         <EndfieldLogo className="intro__logo" />
         <div className="intro__title">
-          <span className="intro__kicker">{"//"} 펠리카의</span>
+          <span className="intro__kicker">{"//"} ENDFIELD</span>
           <span className="intro__name">AIC OPTIMIZER</span>
         </div>
 
